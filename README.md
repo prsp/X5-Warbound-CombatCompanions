@@ -21,5 +21,5 @@ Drops up to **4 AI companions** (`Tank`, `Fighter`, `Mage`, `Ranger`) into your 
 - IL verified with `Mono.Cecil` (only `System.Reflection.DefaultMemberAttribute` and declarative `HarmonyLib.HarmonyPatch`).
 
 ## Credits & License
-- Adapted from Core Keeper AI Companions by Luminous-Moa (MIT License). See [LICENSE](LICENSE).
+- Adapted from [Core Keeper AI Companions](https://github.com/Luminous-Moa/corekeeper-ai-companions) by Luminous-Moa (MIT License). See [LICENSE](LICENSE).
 - Unofficial community mod built with Pugstorm's Core Keeper ModSDK.
