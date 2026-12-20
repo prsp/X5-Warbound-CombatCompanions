@@ -1,0 +1,1256 @@
+﻿%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc43e4983a160e543856e5ba0421c9e1, type: 3}
+  m_Name: CombatCompanions
+  m_EditorClassIdentifier: 
+  metadata:
+    guid: 7f3c91a4b2e84d6fa0c58e2193d47b10
+    name: CombatCompanions
+    version: 1.0.0
+    displayName: X5 Warbound – Friendly AI Players
+    skipSafetyChecks: 0
+    disableScripts: 0
+    accessesExtraAssemblies: 1
+    disableHarmonyPatching: 0
+    requiredOn: 0
+    files:
+    - path: Scripts/Scripts/AIActions.cs
+      guid: 
+    - path: Scripts/Scripts/AIActLog.cs
+      guid: 
+    - path: Scripts/Scripts/AIAgents.cs
+      guid: 
+    - path: Scripts/Scripts/AIApproach.cs
+      guid: 
+    - path: Scripts/Scripts/AIApproachRules.cs
+      guid: 
+    - path: Scripts/Scripts/AIBase.cs
+      guid: 
+    - path: Scripts/Scripts/AIBase.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseArea.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseAreaGrowWatch.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseAreaRead.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseAreaStopApply.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseInside.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.Commands.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.Farm.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.Judge.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.Moves.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.Placement.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlan.Widen.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlanPlace.cs
+      guid: 
+    - path: Scripts/Scripts/AIBasePlanPlace.Probe.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseProbe.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseStock.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseTidyRun.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseTidyWatch.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseWidenDoorRun.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseWidenRun.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseWidenSteps.cs
+      guid: 
+    - path: Scripts/Scripts/AIBaseWidenStoreRun.cs
+      guid: 
+    - path: Scripts/Scripts/AIBed.cs
+      guid: 
+    - path: Scripts/Scripts/AIBody.Commands.cs
+      guid: 
+    - path: Scripts/Scripts/AIBody.cs
+      guid: 
+    - path: Scripts/Scripts/AIBodyPlans.cs
+      guid: 
+    - path: Scripts/Scripts/AIBossHunt.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.BaseWalls.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.BlindDig.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Candidates.Combat.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Candidates.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Candidates.Explore.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Candidates.Follow.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Candidates.Food.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Candidates.Gather.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.CombatChoices.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.CombatScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.CraftScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.DestApproach.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.FarmScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.GatherHand.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.GatherMore.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.GatherScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.GatherWays.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Loop.Build.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Loop.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Loop.Cycle.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Loop.Motion.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.MaintenanceScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.MoveScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.NoneScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.NoProgress.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Prep.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Preparation.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.SalvTake.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.StepPick.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.StepScript.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.WayRecheck.cs
+      guid: 
+    - path: Scripts/Scripts/AIBrain.Window.cs
+      guid: 
+    - path: Scripts/Scripts/AIBreakSkills.cs
+      guid: 
+    - path: Scripts/Scripts/AICharacterStore.cs
+      guid: 
+    - path: Scripts/Scripts/AIChargeWatch.cs
+      guid: 
+    - path: Scripts/Scripts/AIChatHint.cs
+      guid: 
+    - path: Scripts/Scripts/AIChatScreenLayer.cs
+      guid: 
+    - path: Scripts/Scripts/AIChatWindow.cs
+      guid: 
+    - path: Scripts/Scripts/AIChestAreas.cs
+      guid: 
+    - path: Scripts/Scripts/AIChestPair.cs
+      guid: 
+    - path: Scripts/Scripts/AIChestSortBase.cs
+      guid: 
+    - path: Scripts/Scripts/AIChestSortFacts.cs
+      guid: 
+    - path: Scripts/Scripts/AIChestStock.cs
+      guid: 
+    - path: Scripts/Scripts/AIChestWay.cs
+      guid: 
+    - path: Scripts/Scripts/AIChoiceFactory.cs
+      guid: 
+    - path: Scripts/Scripts/AICombat.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatArms.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatBossRead.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatCommander.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatRules.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Boss.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Commit.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Flee.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.GuardApproach.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Jump.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Kit.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Many.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Range.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatScriptSkill.Shoot.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatSense.cs
+      guid: 
+    - path: Scripts/Scripts/AICombatSwitch.cs
+      guid: 
+    - path: Scripts/Scripts/AICompactFont.cs
+      guid: 
+    - path: Scripts/Scripts/AICompactFontData.cs
+      guid: 
+    - path: Scripts/Scripts/AICook.cs
+      guid: 
+    - path: Scripts/Scripts/AICook.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AICook.Share.cs
+      guid: 
+    - path: Scripts/Scripts/AICraft.cs
+      guid: 
+    - path: Scripts/Scripts/AIDecisions.cs
+      guid: 
+    - path: Scripts/Scripts/AIDecisionsApi.cs
+      guid: 
+    - path: Scripts/Scripts/AIDetonate.cs
+      guid: 
+    - path: Scripts/Scripts/AIDigFillDebtBook.cs
+      guid: 
+    - path: Scripts/Scripts/AIDoorFacts.cs
+      guid: 
+    - path: Scripts/Scripts/AIDrops.cs
+      guid: 
+    - path: Scripts/Scripts/AIEdge.cs
+      guid: 
+    - path: Scripts/Scripts/AIEdge.Guard.cs
+      guid: 
+    - path: Scripts/Scripts/AIEdge.Place.cs
+      guid: 
+    - path: Scripts/Scripts/AIEdge.Reach.cs
+      guid: 
+    - path: Scripts/Scripts/AIEdge.Shared.cs
+      guid: 
+    - path: Scripts/Scripts/AIEdgeSkills.cs
+      guid: 
+    - path: Scripts/Scripts/AIEnemyFilter.cs
+      guid: 
+    - path: Scripts/Scripts/AIEquipHelper.cs
+      guid: 
+    - path: Scripts/Scripts/AIExpCore.cs
+      guid: 
+    - path: Scripts/Scripts/AIExpedition.cs
+      guid: 
+    - path: Scripts/Scripts/AIExperience.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarm.Acts.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarm.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarm.Memory.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarm.Skills.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarm.StepResult.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarmFetch.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarmGroundFixRun.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarmPlotBook.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarmRoots.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarmSeedFetch.cs
+      guid: 
+    - path: Scripts/Scripts/AIFarmSeedGround.cs
+      guid: 
+    - path: Scripts/Scripts/AIFastWalk.cs
+      guid: 
+    - path: Scripts/Scripts/AIFillCrossGame.cs
+      guid: 
+    - path: Scripts/Scripts/AIFirstRepair.cs
+      guid: 
+    - path: Scripts/Scripts/AIFrameProf.cs
+      guid: 
+    - path: Scripts/Scripts/AIGathering.cs
+      guid: 
+    - path: Scripts/Scripts/AIGearState.cs
+      guid: 
+    - path: Scripts/Scripts/AIGoalCountSources.cs
+      guid: 
+    - path: Scripts/Scripts/AIGoalFeatures.cs
+      guid: 
+    - path: Scripts/Scripts/AIGoals.cs
+      guid: 
+    - path: Scripts/Scripts/AIGrave.cs
+      guid: 
+    - path: Scripts/Scripts/AIHandLease.cs
+      guid: 
+    - path: Scripts/Scripts/AIHazardStepSkill.cs
+      guid: 
+    - path: Scripts/Scripts/AIHomeCost.cs
+      guid: 
+    - path: Scripts/Scripts/AIHomePath.cs
+      guid: 
+    - path: Scripts/Scripts/AIInfoPanel.cs
+      guid: 
+    - path: Scripts/Scripts/AIInfoSnapshot.cs
+      guid: 
+    - path: Scripts/Scripts/AIInspectSkills.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventory.ChestPoint.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventory.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventory.ErrandFast.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventory.GiveSpot.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventory.StockScope.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventory.Unequip.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventoryMenu.Approach.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventoryMenu.cs
+      guid: 
+    - path: Scripts/Scripts/AIInventoryMove.cs
+      guid: 
+    - path: Scripts/Scripts/AIJumpRead.cs
+      guid: 
+    - path: Scripts/Scripts/AIKnowledge.cs
+      guid: 
+    - path: Scripts/Scripts/AIKoreanItems.cs
+      guid: 
+    - path: Scripts/Scripts/AILife.cs
+      guid: 
+    - path: Scripts/Scripts/AILiveWorld.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.Pending.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.Report.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.Results.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.Salvage.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.Skills.cs
+      guid: 
+    - path: Scripts/Scripts/AIMaintenance.TestPut.cs
+      guid: 
+    - path: Scripts/Scripts/AIMemory.cs
+      guid: 
+    - path: Scripts/Scripts/AIMemoryChanges.cs
+      guid: 
+    - path: Scripts/Scripts/AIMemSql.cs
+      guid: 
+    - path: Scripts/Scripts/AIMemSql.Hooks.cs
+      guid: 
+    - path: Scripts/Scripts/AIMineSkill.cs
+      guid: 
+    - path: Scripts/Scripts/AIMiningData.cs
+      guid: 
+    - path: Scripts/Scripts/AIMoveTrace.cs
+      guid: 
+    - path: Scripts/Scripts/AIObjects.cs
+      guid: 
+    - path: Scripts/Scripts/AIObservation.cs
+      guid: 
+    - path: Scripts/Scripts/AIPickupSkill.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlace.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlacedObjectBook.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlacedWallBook.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlaces.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.BagTidy.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.ChestSort.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Coop.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.CraftAsk.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Delivery.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Events.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Failures.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.FarmPlanAsk.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.GoalFacts.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.JoinStart.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.LowHp.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Materials.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.OwedStore.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.PlanShort.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.ReplanAfterAnswer.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Share.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.SmeltOrder.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.SmeltOverlap.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.StationIntent.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.StepResult.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.StoreRoute.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.Unused.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.UnusedCarry.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanner.UnusedMove.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlanReport.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlayerSpikeMod.Chat.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlayerSpikeMod.cs
+      guid: 
+    - path: Scripts/Scripts/AIPlayerSpikePatches.cs
+      guid: 
+    - path: Scripts/Scripts/AIQuickStack.cs
+      guid: 
+    - path: Scripts/Scripts/AIQuickStack.Locks.cs
+      guid: 
+    - path: Scripts/Scripts/AIQuickStack.Physics.cs
+      guid: 
+    - path: Scripts/Scripts/AIQuickStack.Probe.cs
+      guid: 
+    - path: Scripts/Scripts/AIQuickStack.Swap.cs
+      guid: 
+    - path: Scripts/Scripts/AIRailRead.cs
+      guid: 
+    - path: Scripts/Scripts/AIRangeProbe.cs
+      guid: 
+    - path: Scripts/Scripts/AIRangeRead.cs
+      guid: 
+    - path: Scripts/Scripts/AIRecords.cs
+      guid: 
+    - path: Scripts/Scripts/AIReportGather.cs
+      guid: 
+    - path: Scripts/Scripts/AIReportGoalGroundGather.cs
+      guid: 
+    - path: Scripts/Scripts/AIReportObsGather.cs
+      guid: 
+    - path: Scripts/Scripts/AIReportWorld.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AISceneLog.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.BagTidy.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.ChestReport.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.ChestSort.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.ChestSortDefer.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.ChestSortIdle.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.Deposits.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.OwedStore.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.QuickStack.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.Shares.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.SmeltOrder.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.StoreRoute.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.Tidy.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.Unused.cs
+      guid: 
+    - path: Scripts/Scripts/AIShare.WorldBoard.cs
+      guid: 
+    - path: Scripts/Scripts/AISkill.cs
+      guid: 
+    - path: Scripts/Scripts/AISmelt.Approach.cs
+      guid: 
+    - path: Scripts/Scripts/AISmelt.cs
+      guid: 
+    - path: Scripts/Scripts/AISmelt.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AISmelt.Read.cs
+      guid: 
+    - path: Scripts/Scripts/AITestControl.cs
+      guid: 
+    - path: Scripts/Scripts/AITestGear.cs
+      guid: 
+    - path: Scripts/Scripts/AITestScript.cs
+      guid: 
+    - path: Scripts/Scripts/AITestWorldEdit.cs
+      guid: 
+    - path: Scripts/Scripts/AITileReader.cs
+      guid: 
+    - path: Scripts/Scripts/AIToolFacts.cs
+      guid: 
+    - path: Scripts/Scripts/AITravel.cs
+      guid: 
+    - path: Scripts/Scripts/AITunnel.Batch.cs
+      guid: 
+    - path: Scripts/Scripts/AITunnel.cs
+      guid: 
+    - path: Scripts/Scripts/AITunnel.Job.cs
+      guid: 
+    - path: Scripts/Scripts/AITunnelSkill.cs
+      guid: 
+    - path: Scripts/Scripts/AIUnusedGearFacts.cs
+      guid: 
+    - path: Scripts/Scripts/AIVision.cs
+      guid: 
+    - path: Scripts/Scripts/AIVitals.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AIVitals.Report.cs
+      guid: 
+    - path: Scripts/Scripts/AIWalkStep.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.Cell.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.Choices.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.Facts.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.Memory.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.Policy.cs
+      guid: 
+    - path: Scripts/Scripts/AIWayLayer.Targets.cs
+      guid: 
+    - path: Scripts/Scripts/AIWCapture.cs
+      guid: 
+    - path: Scripts/Scripts/AIWorldFacts.cs
+      guid: 
+    - path: Scripts/Scripts/AIWorldSettings.cs
+      guid: 
+    - path: Scripts/Scripts/AIWState.cs
+      guid: 
+    - path: Scripts/Scripts/AIWText.cs
+      guid: 
+    - path: Scripts/Scripts/AIYesNo.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIActFact.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIApproachEnd.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIApproachSearch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIAvoidZones.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBagStash.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBagText.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBagTidy.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaAsk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaEnclose.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaFlow.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaGrow.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaGrowMarks.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaMap.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaRecheck.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaScan.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaStop.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseAreaWatch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseDigRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseEdge.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseGuard.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseMap.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanAsk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanData.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanFarmWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanFlow.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanMap.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanMove.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanMoveData.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanMoveFlow.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanMoveWatch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanNear.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanPrefs.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanSlots.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanSpace.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBasePlanWrites.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseRetreat.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseStationSync.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseStock.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWalls.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWiden.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWidenData.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWidenDoor.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWidenSeal.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWidenStore.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBaseWidenWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBedChoice.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBlockCarry.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBreakStand.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBridgeConfig.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBuildFallback.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIBuildProbe.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICandidateAssembler.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChargeMath.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICharLoad.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICharSave.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChatColor.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChatFade.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChatLog.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChatReplay.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChatScreenMath.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestPairCore.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestPoint.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestReport.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestRoles.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestSort.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestSortDefer.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestSortIdle.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChestSortPlan.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChoiceFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChoiceHead.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIChoiceTails.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIClockWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatBody.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatBoss.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatCommit.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatDecide.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatEvents.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatFire.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatFlee.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatGround.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatHandoff.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatJump.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatKind.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatMany.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatMeasure.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatMode.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatRange.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICombatScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICoopBoard.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICraftAsk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICraftChain.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICraftScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AICritterWalk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDestApproach.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDetonateRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDigFill.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDigFillBookData.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDoorPass.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDownLog.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIDownLoss.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIEntRef.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIExpeditionRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIExploreJudge.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIExtraGoals.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFacilityAct.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFacilityRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFailureReport.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarDest.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmApproach.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmBeds.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmField.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmFlow.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmGroundFix.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmGroundWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmHoeRule.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmPlanFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmPlanRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmPlanView.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmPlotOrder.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmPlots.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmRange.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmRoot.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmRootConfirm.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFarmScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFieldChoices.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFightFoes.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFightLog.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFileWatch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFillCross.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFirstRepairRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFirstStrike.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFmt.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFmtProbe.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFollowFar.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIFollowSafety.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGameFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGameFactsData.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGatherHand.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGatherHead.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGatheringRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGatherMore.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGatherMore.Script.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGatherScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGearCompare.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGearJudged.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGearKgData.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGearSlotHistory.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGearWear.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGearWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGiveFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGiveSpot.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGoalCount.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGoalKinds.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGoalText.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGraveAsk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGraveRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIGuardBreach.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHandCapabilities.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHazardStep.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHeldChoice.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHomeMap.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHomeSlots.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHostDoors.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHostItemNames.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHostOrders.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIHostUse.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIIdleWork.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIIds.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIInputTrim.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIInstallMark.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIInventoryGoalForm.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIInventoryRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIJoinEnd.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIJoinStart.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIJournal.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AILatestWriter.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AILifeTree.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AILifeWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIListBrowse.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AILoadArea.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AILogQueue.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AILowHpTell.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMaintenanceFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMaintenanceRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMaintenanceScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMapWhy.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMealLog.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMeleeFix.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemApply.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemBatch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemDb.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemFeed.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemLife.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemRules.Exit.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemSchema.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMemWriter.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMention.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMineAim.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMoveBlind.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMoveEstimate.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMoveRun.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIMoveScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AINoneScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AINoProgress.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AINoWay.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIOutcomes.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIOwedStore.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPassBy.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPathBreak.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPathLanes.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPerfWatch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPerfWindow.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPickupOptions.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlacedObjects.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlacedWalls.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlaceGrid.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlaces.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanDropped.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanHold.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanInbox.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanInterleave.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanLockGate.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanMaterials.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanProtocol.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanReceive.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanShare.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPlanSmeltWait.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPotUse.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPrepBudget.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPrepRestart.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPressQueue.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIPreStrike.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIQuickStackRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRail.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRareFinds.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReadAhead.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRecordWriter.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRepairFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReplanLetGo.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportEvents.Craft.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportEvents.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportEvents.Replan.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportEvents.Storage.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportEvents.World.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportFourZone.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportGear.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportGoal.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportGoalGround.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportObs.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportSlim.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportStock.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportVitals.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIReportWorld.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRetreatLoop.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRetreatWaypoint.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRootFast.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIRunGate.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIScene.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISceneFile.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISceneJson.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIScenePlay.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISettle.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIShareBoard.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIShareClaims.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIShareRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISmeltDefer.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISmeltOrder.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISmeltOverlap.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISmeltPlanBoard.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISmeltRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AISqlite.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStallText.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStationIntent.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStepDefer.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStepResult.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStepScript.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStepShort.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStockScope.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStockWords.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIStoreRoute.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITakenFacts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITestRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITestScriptRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIThreatHistory.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITidyGoalKept.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITidyWait.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITimelineSeq.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIToolPick.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIToolSize.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITravelRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITrip.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITunnelMerge.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AITunnelSearch.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIUiLayout.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIUiPointerCapture.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIUnusedAsk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIUnusedGear.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIUnusedMove.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIViewRect.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWalkEnd.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWalkStepRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWallRisk.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.Basis.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.Choices.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.Farm.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.Fled.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.Rows.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayMemory.Targets.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayNotes.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayRules.Cell.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayRules.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayRules.Reach.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWayRules.Trapped.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWFields.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWindowLeg.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWorld.Common.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWorld.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWorldBaseCache.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWorldBases.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWorldBook.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWStateParts.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIWTextCache.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIYesNoCore.cs
+      guid: 
+    - path: Scripts/Scripts/Core/AIYesNoNotice.cs
+      guid: 
+    - path: Scripts/Scripts/Core/IExpSink.cs
+      guid: 
+    - path: Scripts/Scripts/Core/ShareDepositState.cs
+      guid: 
+    - path: Scripts/Scripts/Core/WalkFailWords.cs
+      guid: 
+    - path: Scripts/WarboundShims.cs
+      guid: 
+    dependencies: []
+  modPath: Assets\CombatCompanions
+  steamThumbnailPath: 
+  forceReimport: 0
+  buildBundles: 0
+  cacheBundles: 0
+  buildLinux: 0
+  assets: []
+  lastBuildLinux: 0

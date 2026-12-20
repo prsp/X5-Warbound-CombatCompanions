@@ -1,0 +1,26 @@
+﻿# Unity / ModSDK generated
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+*.csproj
+*.sln
+*.user
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.meta
+
+# OS / Editor / Temp
+.DS_Store
+Thumbs.db
+*.bak
+*.tmp
+*.old

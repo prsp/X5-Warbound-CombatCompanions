@@ -1,0 +1,71 @@
+﻿X5 Warbound – Friendly AI Players (Standalone / Offline)
+Still mining and getting wrecked by bosses all by yourself in Core Keeper? Friends played for two days, quit, and left you alone in a huge empty base?
+
+X5 Warbound drops up to 4 friendly AI players (Tank, Fighter, Mage, Ranger) straight into your hosted world to fight alongside you — running locally with NO external AI Bridge, NO Node.js, and NO API keys required.
+
+IMPORTANT:
+- Steam Workshop-safe build: Works with Skip Safety Checks OFF (default mod security enabled).
+- Host-only mod: requiredOn: 0.
+- Local saves only: Companion data is stored locally per world in PlayerPrefs (not synced across PCs via Steam Cloud).
+- Active tuning: AI combat & mana-fallback behavior may continue to be refined in upcoming patches.
+
+Why X5 Warbound feels like a real party:
+- Actual Thin-Client Players, Not Reskinned Pets: Built as local thin-client players with their own skills, a 3-column Equipment Grid, and a 6x5 Bag Grid. Drag and drop gear directly onto your companions.
+- Zero Repair Headache: Built-in Anti-Decay Durability Lock prevents equipped and hotbar gear durability from dropping on AI companions (without free-repairing already damaged items).
+
+Features:
+- 4 AI Combat Companions: Tank, Fighter, Mage, and Ranger (saved separately per world in local PlayerPrefs).
+- CombatAssist Mode: Follows you, engages nearby enemies & bosses, dodges, and heals/eats food.
+- Mage & Mana Fallback: Supports mana-based ranged weapons from the companion's own bag/hotbar, holds fire when mana is low, and falls back to backup weapons/tools until mana recovers.
+- Anti-Overlap Formation & Idle Wander: Spreads companions cleanly around you.
+- Auto-Teleport & Recall: Automatically teleports when more than 30 tiles away, plus a Recall button and /ai recall command.
+- Auto-Escort for Vehicles: Keeps companions smoothly flanking your Boat, Minecart, Vehicle, or Mount.
+- Tab-Only Draggable UI: Press Tab to open your inventory and access the companion bar (drag "::" to move, right-click to reset). Features real icons, durability bars, and Drag & Drop from your bag.
+- Compatible with X5 Beast Tamer (X5MultiPet): Separate UI that does not touch CharacterWindowUI or extra pet slots.
+
+Chat Commands (Host only):
+/ai [tank|fighter|mage|ranger|all] on|off|fight|stop|recall|status
+
+FAQ:
+- Q: Do I need Node.js, ChatGPT, or an API key?
+  A: No! This is a standalone offline fork. Just subscribe and play — no Skip Safety Checks required.
+- Q: Will companions steal items from my chests?
+  A: No. Each companion has an independent inventory and equipment slots — they only use gear you manually give them via Drag & Drop.
+- Q: Why did my companion suddenly teleport?
+  A: Intentional anti-stuck behavior. They auto-teleport back when more than 30 tiles away and escort you on Boats, Minecarts, Vehicles, and Mounts.
+- Q: Compatible with X5 Beast Tamer – Multi Pet & Extra Slots (X5MultiPet)?
+  A: Yes! Both mods use separate UIs with no conflict on extra pet slots.
+
+--------------------------------------------------
+
+ภาษาไทย (Thai):
+ยังลุยขุดแร่และโดนบอสตบอยู่คนเดียวใน Core Keeper หรือเปล่า? เพื่อนเล่นสองวันแล้วเท ทิ้งคุณไว้ในฐานใหญ่ ๆ คนเดียวใช่ไหม?
+
+X5 Warbound เรียกเพื่อนร่วมปาร์ตี้ AI สูงสุด 4 ตัว (Tank, Fighter, Mage, Ranger) เข้ามาช่วยลุยในโลกแบบออฟไลน์ในเครื่องได้เลย ไม่ต้องลง Node.js ไม่ต้องต่อ AI Bridge และไม่ต้องใช้ API Key
+
+ข้อควรรู้สำคัญ:
+- บิลด์ Steam Workshop-safe: ใช้งานได้โดยไม่ต้องเปิด Skip Safety Checks
+- ม็อดฝั่ง Host เท่านั้น: requiredOn: 0
+- เซฟเฉพาะในเครื่อง: เก็บข้อมูลแยกตามโลกผ่าน PlayerPrefs ในเครื่อง (ไม่ซิงก์ข้ามเครื่องผ่าน Steam Cloud)
+- อยู่ระหว่างปรับสมดุล: พฤติกรรมการสู้และระบบสำรองตอนมานาหมดอาจมีการปรับเพิ่มในแพตช์ถัดไป
+
+ฟีเจอร์หลัก:
+- เพื่อนร่วมปาร์ตี้ AI 4 สาย: Tank, Fighter, Mage และ Ranger (แยกเซฟตามโลกใน PlayerPrefs ของเครื่อง)
+- โหมด CombatAssist: เดินตาม ช่วยตีมอนสเตอร์/บอส หลบการโจมตี กินอาหาร และฮีลตัวเองได้
+- รองรับสายเวทและระบบสำรองมานา: ใช้คทา/อาวุธเวทจากกระเป๋าหรือฮอตบาร์ของ AI ได้ พักยิงเมื่อมานาไม่พอ และสลับไปใช้อาวุธ/เครื่องมือสำรองชั่วคราวจนกว่ามานาจะฟื้น
+- จัดรูปขบวน & เดินเล่นเบา ๆ: กระจายตำแหน่งไม่ยืนซ้อนกัน
+- วาร์ปตามอัตโนมัติ & เรียกกลับ: วาร์ปกลับเมื่อห่างเกิน 30 ช่อง พร้อมปุ่ม Recall และคำสั่ง /ai recall
+- เดินขนาบข้างยานพาหนะ: คอยประกบตอนนั่งเรือ รถราง ยานพาหนะ หรือสัตว์ขี่
+- UI เปิดเฉพาะตอนกด Tab: ลากที่ "::" เพื่อย้าย คลิกขวาเพื่อรีเซ็ต แสดงไอคอนจริง แถบความทนทาน และลากวางของจากกระเป๋าเราได้เลย
+- เล่นคู่กับ X5 Beast Tamer – Multi Pet & Extra Slots ได้: แยก UI ชัดเจน ไม่ทับช่องสัตว์เลี้ยงเสริม
+
+คำสั่งแชท (เฉพาะ Host):
+/ai [tank|fighter|mage|ranger|all] on|off|fight|stop|recall|status
+
+Developer Note:
+Built so solo players don't have to fight bosses alone. Feedback and bug reports are always welcome! Planned for future updates: a quick Radial Command Wheel and tactical stances (Assault / Guard / Sentry).
+
+Credits & License:
+- Adapted from Core Keeper AI Companions by Luminous-Moa (MIT License).
+- Includes embedded font data from Galmuri9 (SIL Open Font License 1.1).
+- Unofficial community mod built with Pugstorm's Core Keeper ModSDK.
