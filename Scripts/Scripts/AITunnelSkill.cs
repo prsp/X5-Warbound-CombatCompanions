@@ -428,6 +428,120 @@ public class TunnelSkill : AISkill
         _ahead = AIBodyPlans.Begin("dig.ahead", WayJob(server, player, new float3(_childTarget.x, pos.y, _childTarget.y)), _childTarget, _target, AIBrain.InCombatNow, 0);   // (no work on the spot: the worker has the segment's last tiles)
     }
     private Func<int2, ObjectID, bool> _preClose, _placedWall;
+    // Base-structure safety filter shared with Mining Assist: rejects player-placed walls, doors, chests,
+    // furniture, crafting stations, machines, fences, gates, lamps, torches, signs, and decorative blocks.
+    internal static bool IsBaseStructureId(ObjectID obj)
+    {
+        if (obj == ObjectID.None) return false;
+        string n = obj.ToString();
+        if (n.IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Chest", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Bench", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Furnace", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Smelter", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Anvil", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Table", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Chair", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Bed", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Fence", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Gate", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Bridge", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Floor", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Conveyor", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Lamp", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Torch", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Sign", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Carpet", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Rug", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("Painting", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallWood", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallStone", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallPainted", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallBrick", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallGlass", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallIron", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallCopper", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallTin", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallScarlet", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallOctarine", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallGalaxite", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallSolarite", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallCity", StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        return false;
+    }
+
+    private static bool IsBlockedByPetOrPlayer(World server, Entity player, int2 wallPos)
+    {
+        if (server == null || !server.IsCreated) return false;
+        var em = server.EntityManager;
+        float2 target = new float2(wallPos.x, wallPos.y);
+        float2 me = (player != Entity.Null && em.Exists(player) && em.HasComponent<Unity.Transforms.LocalTransform>(player))
+            ? em.GetComponentData<Unity.Transforms.LocalTransform>(player).Position.xz
+            : target;
+        try
+        {
+            using (var pq = em.CreateEntityQuery(ComponentType.ReadOnly<PetCD>(), ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
+            using (var pets = pq.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                for (int i = 0; i < pets.Length; i++)
+                {
+                    float2 pp = em.GetComponentData<Unity.Transforms.LocalTransform>(pets[i]).Position.xz;
+                    if (math.distance(pp, target) <= 1.25f || math.distance(pp, me) <= 0.9f)
+                        return true;
+                }
+            }
+            using (var gq = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
+            using (var pls = gq.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                for (int i = 0; i < pls.Length; i++)
+                {
+                    if (pls[i] == player) continue;
+                    float2 pp = em.GetComponentData<Unity.Transforms.LocalTransform>(pls[i]).Position.xz;
+                    if (math.distance(pp, target) <= 1.15f)
+                        return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static bool HasAnyMiningTool(World server, Entity player)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null) return false;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int end = AIBody.MainEnd(em, player, buf.Length);
+        for (int i = 0; i < end; i++)
+        {
+            var od = buf[i].objectData;
+            if (od.objectID == ObjectID.None || PlayerController.ItemIsBroken(od)) continue;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info == null) continue;
+            var ot = info.objectType;
+            if (ot == ObjectType.MiningPick || ot == ObjectType.Sledge || ot == ObjectType.DrillTool || ot == ObjectType.Shovel)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsPlayerBaseStructure(ObjectID obj, bool isPlacedWall) => isPlacedWall || IsBaseStructureId(obj);
+
+    private static bool IsProtectedBreakEntity(World server, Entity e)
+    {
+        if (server == null || !server.IsCreated || e == Entity.Null) return false;
+        var em = server.EntityManager;
+        if (!em.Exists(e)) return false;
+        if (em.HasComponent<ObjectDataCD>(e))
+        {
+            var od = em.GetComponentData<ObjectDataCD>(e);
+            if (IsBaseStructureId(od.objectID)) return true;
+        }
+        return false;
+    }
+
     private bool IsFillCell(int2 p, ObjectID obj) => _placedWall != null && _placedWall(p, obj);
     private ObjectID FirstFill(TunnelPlan p)
     {
@@ -762,6 +876,42 @@ public class TunnelSkill : AISkill
             {
                 // 2026-11-08 (AIPathBreak): a big root or a natural object on the route is broken like a wall is mined
                 bool brk = plan.breaks.TryGetValue(w.p, out var bk);
+                // Safe filter: during autonomous navigation (!UserCommand), never mine player-placed walls or break base structures
+                // (doors, chests, furniture, workbenches, machines, fences, decor), and never punch dirt/turf bare-handed
+                // or dig when blocked by a Pet/Player entity. Re-path around or wait/teleport instead.
+                if (!UserCommand && !(_targetIsWall && math.all(w.p == _target)))
+                {
+                    bool baseBlocked = !brk
+                        ? IsPlayerBaseStructure(w.obj, IsFillCell(w.p, w.obj))
+                        : (bk.kind != PathBreak.RootTile && IsProtectedBreakEntity(server, bk.e));
+                    if (baseBlocked)
+                    {
+                        string stopMsg = $"protected base structure at ({w.p.x},{w.p.y}) ({w.obj}); refusing to dig";
+                        AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stopMsg}");
+                        AIBrain.ForgetPlan(_target);
+                        Finish(SkillStatus.Failed, SummaryFact(server, player, stopMsg, "protected base structure; refusing to dig"));
+                        return false;
+                    }
+                    if (!brk && (w.obj == ObjectID.WallDirtBlock || w.obj == ObjectID.WallTurfBlock))
+                    {
+                        if (IsBlockedByPetOrPlayer(server, player, w.p))
+                        {
+                            string stopMsg = $"blocked by pet/player near ({w.p.x},{w.p.y}); skipping dig of {w.obj}";
+                            AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stopMsg}");
+                            AIBrain.ForgetPlan(_target);
+                            Finish(SkillStatus.Failed, SummaryFact(server, player, stopMsg, "blocked by entity; skipping dig"));
+                            return false;
+                        }
+                        if (!HasAnyMiningTool(server, player))
+                        {
+                            string stopMsg = $"no mining tool for {w.obj} at ({w.p.x},{w.p.y}); skipping bare-hand dig";
+                            AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stopMsg}");
+                            AIBrain.ForgetPlan(_target);
+                            Finish(SkillStatus.Failed, SummaryFact(server, player, stopMsg, "no mining tool; skipping bare-hand dig"));
+                            return false;
+                        }
+                    }
+                }
                 if (!brk)
                 {
                     bool inEdgeOk = EdgeOk != null && EdgeOk.Contains(w.p);

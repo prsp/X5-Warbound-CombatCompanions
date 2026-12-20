@@ -380,6 +380,11 @@ internal static class AIEquipHelper
             return false;
         }
         bool ok = AICraft.QueueInventoryChange(server, companion, Create.Swap(c.SourceEntity, companion, c.SourceSlot, def.TargetSlot));
+        if (ok)
+        {
+            if (c.SourceEntity == companion) AICombatCommander.InvalidateDurabilityLock(companion, c.SourceSlot);
+            AICombatCommander.InvalidateDurabilityLock(companion, def.TargetSlot);
+        }
         status = ok ? $"Equipped {c.DisplayName} -> {def.Label}" : "Swap queue failed.";
         AIPlayerSpikeMod.Log($"EQUIP-UI: [{status}] src={c.SourceTag}:{c.SourceSlot} ({c.ItemId}) -> dstSlot={def.TargetSlot}");
         return ok;
@@ -399,6 +404,7 @@ internal static class AIEquipHelper
             return false;
         }
         bool ok = AICraft.QueueInventoryChange(server, companion, Create.Swap(drag.SourceEntity, companion, drag.SourceSlot, def.TargetSlot));
+        if (ok) AICombatCommander.InvalidateDurabilityLock(companion, def.TargetSlot);
         status = ok ? $"Swapped {drag.Name} -> {def.Label}" : "Swap queue failed.";
         AIPlayerSpikeMod.Log($"EQUIP-DND: [{status}] host:{drag.SourceSlot} ({drag.ItemId}) -> ai:{def.TargetSlot}");
         return ok;
@@ -438,6 +444,11 @@ internal static class AIEquipHelper
         }
 
         bool ok = AICraft.QueueInventoryChange(server, companion, Create.Swap(companion, destEnt, def.TargetSlot, freeSlot));
+        if (ok)
+        {
+            AICombatCommander.InvalidateDurabilityLock(companion, def.TargetSlot);
+            if (destEnt == companion) AICombatCommander.InvalidateDurabilityLock(companion, freeSlot);
+        }
         status = ok ? $"Unequipped {def.Label}" : "Unequip failed.";
         AIPlayerSpikeMod.Log($"EQUIP-UI: [{status}] slot={def.TargetSlot} -> {(destEnt == companion ? "AI" : "You")}:{freeSlot}");
         return ok;
@@ -461,6 +472,7 @@ internal static class AIEquipHelper
             return false;
         }
         bool ok = AICraft.QueueInventoryChange(server, companion, Create.Swap(drag.SourceEntity, companion, drag.SourceSlot, aiSlot));
+        if (ok) AICombatCommander.InvalidateDurabilityLock(companion, aiSlot);
         status = ok ? $"Moved {drag.Name} -> Bag #{aiSlot}" : "Swap queue failed.";
         AIPlayerSpikeMod.Log($"BAG-DND: [{status}] host:{drag.SourceSlot} ({drag.ItemId}) -> ai:{aiSlot}");
         return ok;
@@ -489,6 +501,7 @@ internal static class AIEquipHelper
         }
         string name = SlotItemName(server, companion, aiSlot);
         bool ok = AICraft.QueueInventoryChange(server, companion, Create.Swap(companion, host, aiSlot, freeSlot));
+        if (ok) AICombatCommander.InvalidateDurabilityLock(companion, aiSlot);
         status = ok ? $"Took {name} -> Your bag" : "Transfer failed.";
         AIPlayerSpikeMod.Log($"BAG-TAKE: [{status}] ai:{aiSlot} -> host:{freeSlot}");
         return ok;

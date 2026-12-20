@@ -198,6 +198,14 @@ public partial class AIPlayerSpikeMod
                     Reply($"{AiName}: CombatAssist mode ON (following you & fighting enemies).");
                 }
                 break;
+            case "mine":
+            {
+                string mineArg = parts.Length > 1 ? parts[1].ToLowerInvariant() : "";
+                bool nextMine = mineArg == "on" ? true : mineArg == "off" ? false : !AICombatCommander.IsMiningAssist();
+                AICombatCommander.SetMiningAssist(nextMine);
+                Reply($"{AiName}: Mining Assist {(nextMine ? "ON" : "OFF")}.");
+                break;
+            }
             case "idle":
             case "holdpos":
                 if (_stage != Stage.Walking || _serverPlayer == Entity.Null) Reply($"{AiName} is not in the world yet ({StageText()}).");
@@ -437,11 +445,21 @@ public partial class AIPlayerSpikeMod
         while (_pendingReplies.Count > 0)
         {
             string msg = _pendingReplies.Dequeue();
+            if (string.IsNullOrEmpty(msg)) continue;
             try
             {
                 var cw = Manager.ui != null ? Manager.ui.chatWindow : null;
                 if (cw == null) continue;
-                cw.AddInfoText(new[] { msg }, Rarity.Common, default(ChatWindow.MessageTextType));
+                // MessageTextType.None (default) is not in ChatWindow.freePools and throws KeyNotFoundException.
+                try
+                {
+                    cw.AddInfoText(new[] { msg }, Rarity.Common, ChatWindow.MessageTextType.StreamIntegrationActionInfo);
+                }
+                catch (KeyNotFoundException)
+                {
+                    try { cw.AddInfoText(new[] { msg }, Rarity.Common, ChatWindow.MessageTextType.Received); }
+                    catch { Log("[chat fallback] " + msg); }
+                }
             }
             catch (Exception e)
             {

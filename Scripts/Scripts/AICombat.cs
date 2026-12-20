@@ -1410,6 +1410,8 @@ public class EatSkill : AISkill
         if (now - StartTime > 3f)
         {
             ObserveOnce("eat-unconfirmed", $"3초 동안 {_id} 소비를 확인하지 못함. 먹기 입력을 놓고 실제 수량을 확인하는 중");
+            if (now - StartTime > 4f)
+                return Finish(SkillStatus.Failed, $"{_id} consume unconfirmed after 4s; cancelled");
             return new BodyInput { slot = _slot };
         }
         // CombatOwned eats press secondary as soon as the food slot is in hand; non-combat waits 0.4 s for slot settle.

@@ -41,6 +41,12 @@ public static class AICombatCommander
         public float WanderStuckTimer;
         public bool HasHomeAnchor;
         public float2 HomeAnchor;
+
+        // Stance-aware Mining Assist (v1.1) — per companion
+        public bool MiningAssist;
+        public float NextMineCheckAt;
+        public bool MineAssistActive;
+        public int2 MineAssistTarget;
     }
 
     private static readonly Dictionary<string, State> States = new Dictionary<string, State>();
@@ -89,6 +95,18 @@ public static class AICombatCommander
 
     public static string ModeText(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).Mode == CompanionMode.CombatAssist ? "CombatAssist (follow + fight)" : "Idle";
 
+    public static bool IsMiningAssist(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).MiningAssist;
+    public static void SetMiningAssist(bool on, AIAgent a = null)
+    {
+        var ag = a ?? AIAgent.Cur;
+        var s = StateOf(ag);
+        s.MiningAssist = on;
+        s.NextMineCheckAt = 0f;
+        if (!on) s.MineAssistActive = false;
+        AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: mining assist {(on ? "ON" : "OFF")} for {ag?.Name}");
+    }
+    public static string MiningAssistText(AIAgent a = null) => IsMiningAssist(a) ? "ON" : "OFF";
+
     public static void Reset()
     {
         var s = StateOf(AIAgent.Cur);
@@ -100,6 +118,9 @@ public static class AICombatCommander
         s.NextWanderAt = 0f;
         s.Escorting = false;
         s.EscortKind = "";
+        s.MiningAssist = false;
+        s.NextMineCheckAt = 0f;
+        s.MineAssistActive = false;
         s.LockedDurability.Clear();
     }
 
@@ -183,6 +204,17 @@ public static class AICombatCommander
                     }
                 }
             }
+        }
+
+        // Stance-aware Mining Assist (v1.1): yields immediately to CombatAssist when enemies are nearby.
+        if (s.MiningAssist && escortHost != Entity.Null && escortHost != player)
+        {
+            if (TryTickMiningAssist(server, player, escortHost, now, s))
+                return;
+        }
+        else if (s.MineAssistActive)
+        {
+            s.MineAssistActive = false;
         }
 
         if (now < s.NextCheckAt) return;
@@ -339,6 +371,22 @@ public static class AICombatCommander
         }
     }
 
+    // Invalidates the durability lock for a specific slot when an item is swapped/equipped/moved,
+    // even if the replacement item shares the same objectID and variation.
+    internal static void InvalidateDurabilityLock(Entity companion, int slot)
+    {
+        if (companion == Entity.Null || slot < 0) return;
+        foreach (var a in AIAgent.All)
+        {
+            if (AIPlayerSpikeMod.ServerPlayerOf(a) == companion)
+            {
+                StateOf(a).LockedDurability.Remove(slot);
+                return;
+            }
+        }
+        if (AIAgent.Cur != null) StateOf(AIAgent.Cur).LockedDurability.Remove(slot);
+    }
+
     private static void AddSlotUnique(List<int> list, int slot, int bufLen)
     {
         if (slot < 0 || slot >= bufLen) return;
@@ -377,7 +425,24 @@ public static class AICombatCommander
         var hostTr = em.GetComponentData<LocalTransform>(host);
         var myTr = em.GetComponentData<LocalTransform>(player);
         float2 off = EscortOffsets[myIdx % EscortOffsets.Length];
-        float3 targetPos = new float3(hostTr.Position.x + off.x, hostTr.Position.y, hostTr.Position.z + off.y);
+        float3 desiredPos = new float3(hostTr.Position.x + off.x, hostTr.Position.y, hostTr.Position.z + off.y);
+
+        // Keep escorting companions on walkable tiles (avoid floating over pits/water or clipping into walls)
+        int2 hostTile = new int2((int)math.round(hostTr.Position.x), (int)math.round(hostTr.Position.z));
+        int2 desiredTile = new int2((int)math.round(desiredPos.x), (int)math.round(desiredPos.z));
+        float3 targetPos = desiredPos;
+        int2 safeTile = AITestControl.NearestWalkable(server, desiredTile, skipCenter: false, out bool found);
+        if (!found)
+            safeTile = AITestControl.NearestWalkable(server, hostTile, skipCenter: false, out found);
+        if (found)
+        {
+            if (safeTile.x != desiredTile.x || safeTile.y != desiredTile.y)
+                targetPos = new float3(safeTile.x, hostTr.Position.y, safeTile.y);
+        }
+        else
+        {
+            targetPos = hostTr.Position;
+        }
 
         float dist = math.distance(myTr.Position.xz, targetPos.xz);
         // Smooth follow near the vehicle; snap immediately if far away (e.g., high-speed minecart/portal)
@@ -522,31 +587,31 @@ public static class AICombatCommander
                 float2 spot = hostPos + offset;
                 float2 toSpot = spot - me;
                 float spotDist = math.length(toSpot);
-                if (spotDist > 0.85f && spotDist < 4.5f)
+                if (spotDist > 1.0f && spotDist < 4.5f)
                 {
                     // Avoid fighting a wall if already stuck during formation drift
                     if (s.WanderUntil <= now)
                     {
-                        s.WanderUntil = now + 0.45f;
+                        s.WanderUntil = now + 0.35f;
                         s.WanderDir = toSpot / spotDist;
                         s.LastWanderPos = me;
                         s.WanderStuckTimer = 0f;
                     }
                     else
                     {
-                        ci.movementDirection = (toSpot / spotDist) * 0.65f;
+                        ci.movementDirection = (toSpot / spotDist) * 0.50f;
                         return;
                     }
                 }
             }
         }
 
-        // 3. Subtle short idle wander so companions look alive instead of standing like statues
+        // 3. Subtle, calm idle wander so companions hold formation without fidgeting constantly
         if (!s.HasHomeAnchor)
         {
             s.HasHomeAnchor = true;
             s.HomeAnchor = me;
-            s.NextWanderAt = now + 2.5f + myIdx * 1.1f;
+            s.NextWanderAt = now + 8f + myIdx * 2f;
         }
         else if (s.Mode == CompanionMode.CombatAssist && hasHost)
         {
@@ -562,7 +627,7 @@ public static class AICombatCommander
                 {
                     // Hit a wall/obstacle: cancel this drift immediately
                     s.WanderUntil = 0f;
-                    s.NextWanderAt = now + 3.5f + (myIdx * 0.6f);
+                    s.NextWanderAt = now + 10f + (myIdx * 1.5f);
                     return;
                 }
             }
@@ -571,16 +636,16 @@ public static class AICombatCommander
                 s.LastWanderPos = me;
                 s.WanderStuckTimer = 0f;
             }
-            ci.movementDirection = s.WanderDir * 0.55f;
+            ci.movementDirection = s.WanderDir * 0.32f;
             return;
         }
 
         if (now >= s.NextWanderAt)
         {
-            // Keep next short stroll within ~1.4 tiles of the companion's anchor spot
+            // Keep next short stroll tight within ~0.9 tiles of the companion's anchor spot
             float2 toAnchor = s.HomeAnchor - me;
             float2 dir;
-            if (math.length(toAnchor) > 1.4f)
+            if (math.length(toAnchor) > 0.9f)
             {
                 dir = math.normalize(toAnchor);
             }
@@ -592,10 +657,170 @@ public static class AICombatCommander
             s.WanderDir = dir;
             s.LastWanderPos = me;
             s.WanderStuckTimer = 0f;
-            float dur = 0.35f + 0.35f * (0.5f + 0.5f * math.sin(now + myIdx * 1.7f));
+            float dur = 0.20f + 0.15f * (0.5f + 0.5f * math.sin(now + myIdx * 1.7f));
             s.WanderUntil = now + dur;
-            s.NextWanderAt = now + 4.5f + 2.5f * (0.5f + 0.5f * math.cos(now * 0.7f + myIdx));
-            ci.movementDirection = s.WanderDir * 0.55f;
+            s.NextWanderAt = now + 8f + 8f * (0.5f + 0.5f * math.cos(now * 0.7f + myIdx));
+            ci.movementDirection = s.WanderDir * 0.32f;
         }
+    }
+
+    // ---- Stance-Aware Mining Assist (v1.1) ----
+    // When enabled for a companion:
+    //  - Combat priority: pauses immediately if any live enemy is within 10 tiles of the companion or host.
+    //  - Host detection: activates when the host is holding a mining tool (MiningPick / Sledge / DrillTool / Shovel).
+    //  - Target priority: natural ore/wall directly in front of the host first, then closest natural ore/wall within 7 tiles.
+    //  - Strict safe filter: refuses all player base structures via TunnelSkill.IsBaseStructureId and protected edge walls.
+    private static bool TryTickMiningAssist(World server, Entity player, Entity host, float now, State s)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null || host == Entity.Null) return false;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.Exists(host) || !em.HasComponent<LocalTransform>(player) || !em.HasComponent<LocalTransform>(host))
+            return false;
+
+        float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
+        float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
+
+        // 1. Combat priority: if any live enemy is nearby, immediately cancel Mining Assist and resume CombatAssist.
+        if (HasNearbyEnemy(em, mePos, hostPos, 10f))
+        {
+            if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
+            {
+                AIBody.Stop(server, player, now, "mining assist paused: enemy nearby", hard: true);
+            }
+            s.MineAssistActive = false;
+            return false;
+        }
+
+        // Throttle target scanning
+        if (now < s.NextMineCheckAt) return s.MineAssistActive;
+        s.NextMineCheckAt = now + 0.8f;
+
+        // 2. If already mining a valid tile, keep going
+        var curSkill = AIBody.PeekCurrent();
+        if (s.MineAssistActive && curSkill is MineSkill && curSkill.Status == SkillStatus.Running)
+            return true;
+
+        // 3. Detect if host is holding a mining tool
+        if (!IsHoldingMiningTool(em, host))
+        {
+            s.MineAssistActive = false;
+            return false;
+        }
+
+        // 4. Find best natural ore/wall target: host's facing tile first, then closest within 7 tiles (ore preferred)
+        int2 hostTile = new int2((int)math.round(hostPos.x), (int)math.round(hostPos.y));
+        bool found = false;
+        int2 bestTile = hostTile;
+        bool bestIsOre = false;
+        int bestScore = int.MaxValue;
+
+        var tr = new AITileReader(server);
+        if (em.HasComponent<LocalTransform>(host))
+        {
+            float3 fwd = math.forward(em.GetComponentData<LocalTransform>(host).Rotation);
+            int2 dir = new int2((int)math.round(fwd.x), (int)math.round(fwd.z));
+            if (dir.x != 0 || dir.y != 0)
+            {
+                for (int step = 1; step <= 2; step++)
+                {
+                    int2 p = hostTile + dir * step;
+                    if (IsNaturalMineableWall(tr, p, out bool isOre))
+                    {
+                        bestTile = p; bestIsOre = isOre; found = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!found)
+        {
+            const int radius = 7;
+            for (int dx = -radius; dx <= radius; dx++)
+            {
+                for (int dy = -radius; dy <= radius; dy++)
+                {
+                    int d2 = dx * dx + dy * dy;
+                    if (d2 > radius * radius || d2 == 0) continue;
+                    int2 p = new int2(hostTile.x + dx, hostTile.y + dy);
+                    if (!IsNaturalMineableWall(tr, p, out bool isOre)) continue;
+                    int score = isOre ? d2 : d2 + 25; // prefer natural ore nodes over plain rock walls
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestTile = p;
+                        bestIsOre = isOre;
+                        found = true;
+                    }
+                }
+            }
+        }
+
+        if (!found)
+        {
+            s.MineAssistActive = false;
+            return false;
+        }
+
+        // Only take over if not actively running a higher-priority combat skill
+        if (curSkill is CombatScriptSkill && curSkill.Status == SkillStatus.Running)
+            return false;
+
+        s.MineAssistActive = true;
+        s.MineAssistTarget = bestTile;
+        int heldBefore = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
+        if (heldBefore >= 0) InvalidateDurabilityLock(player, heldBefore);
+        AIBody.StartSkill(server, player, new MineSkill(bestTile, bestIsOre), now);
+        return true;
+    }
+
+    private static bool HasNearbyEnemy(EntityManager em, float2 mePos, float2 hostPos, float range)
+    {
+        float r2 = range * range;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                var e = ents[i];
+                if (!em.Exists(e)) continue;
+                if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+                float2 p = em.GetComponentData<LocalTransform>(e).Position.xz;
+                if (math.distancesq(p, mePos) <= r2 || math.distancesq(p, hostPos) <= r2)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsHoldingMiningTool(EntityManager em, Entity entity)
+    {
+        if (!em.HasComponent<EquippedObjectCD>(entity) || !em.HasBuffer<ContainedObjectsBuffer>(entity)) return false;
+        int slot = em.GetComponentData<EquippedObjectCD>(entity).equippedSlotIndex;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
+        if (slot < 0 || slot >= buf.Length) return false;
+        var od = buf[slot].objectData;
+        if (od.objectID == ObjectID.None) return false;
+        var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+        if (info == null) return false;
+        var ot = info.objectType;
+        return ot == ObjectType.MiningPick || ot == ObjectType.Sledge || ot == ObjectType.DrillTool || ot == ObjectType.Shovel;
+    }
+
+    private static bool IsNaturalMineableWall(AITileReader tr, int2 p, out bool isOre)
+    {
+        isOre = false;
+        try
+        {
+            if (AIEdge.IsProtectedWall(p)) return false;
+            tr.Read(p, out var cl);
+            if (!cl.HasWall || cl.HasFence || cl.HasImmune) return false;
+            isOre = cl.HasOre;
+            // Check base-structure filter using the tile's wall/top object name if known
+            ObjectID topObj = cl.Top.tileset != 0 ? (ObjectID)cl.Top.tileset : ObjectID.None;
+            if (topObj != ObjectID.None && TunnelSkill.IsBaseStructureId(topObj)) return false;
+            return true;
+        }
+        catch { return false; }
     }
 }

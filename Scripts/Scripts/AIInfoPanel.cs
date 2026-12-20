@@ -180,8 +180,9 @@ internal sealed class AIInfoPanel : MonoBehaviour
         float bw = (tabsW - (AIAgent.All.Length - 1) * 2f) / AIAgent.All.Length;
         for (int i = 0; i < AIAgent.All.Length; i++)
         {
+            var ag = AIAgent.All[i];
             Rect r = new Rect(tabsX + i * (bw + 2f), bar.y + 3, bw, 22);
-            if (Button(r, AIAgent.All[i].Name, _selected == i))
+            if (Button(r, ag.Name, _selected == i))
             {
                 _selected = _selected == i ? -1 : i;
                 _equipSlotIndex = -1;
@@ -190,6 +191,16 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 _snapshot = new AIInfoSnapshot { Status = "Loading info..." };
                 _refreshAt = 0;
             }
+            // Compact HP bar along the bottom edge of each online companion's tab button
+            Entity ce = AIPlayerSpikeMod.ServerPlayerOf(ag);
+            if (ReadCompanionHpValues(ce, out int chp, out int cmax) && cmax > 0)
+            {
+                float ratio = Mathf.Clamp01((float)chp / cmax);
+                Rect barBg = new Rect(r.x + 2f, r.yMax - 4f, r.width - 4f, 3f);
+                FillRect(barBg, new Color(.1f, .05f, .05f, .85f));
+                Color hpCol = ratio > 0.5f ? new Color(.30f, .88f, .40f, 1f) : ratio > 0.25f ? new Color(.95f, .78f, .25f, 1f) : new Color(.95f, .28f, .25f, 1f);
+                FillRect(new Rect(barBg.x, barBg.y, barBg.width * ratio, barBg.height), hpCol);
+            }
         }
         if (_selected < 0) { DrawCursorOverlay(bar, Rect.zero); return; }
 
@@ -197,7 +208,18 @@ internal sealed class AIInfoPanel : MonoBehaviour
         FillRect(panel, new Color(.14f, .10f, .06f, .96f));
         DrawBorder(panel, new Color(.56f, .40f, .22f, 1f), 2f);
 
-        Label(new Rect(panel.x + 10, panel.y + 6, Width - 45, 20), ":: " + AIAgent.All[_selected].Name + " · Info", Color.white);
+        Label(new Rect(panel.x + 10, panel.y + 6, Width - 150, 20), ":: " + AIAgent.All[_selected].Name + " · Info", Color.white);
+        Entity selEnt = AIPlayerSpikeMod.ServerPlayerOf(AIAgent.All[_selected]);
+        if (ReadCompanionHpValues(selEnt, out int shp, out int smax) && smax > 0)
+        {
+            float sratio = Mathf.Clamp01((float)shp / smax);
+            Rect hBar = new Rect(panel.xMax - 134, panel.y + 10, 98, 12);
+            FillRect(hBar, new Color(.10f, .05f, .05f, .90f));
+            Color hCol = sratio > 0.5f ? new Color(.30f, .88f, .40f, 1f) : sratio > 0.25f ? new Color(.95f, .78f, .25f, 1f) : new Color(.95f, .28f, .25f, 1f);
+            FillRect(new Rect(hBar.x + 1, hBar.y + 1, (hBar.width - 2) * sratio, hBar.height - 2), hCol);
+            DrawBorder(hBar, new Color(.48f, .35f, .20f, .9f), 1f);
+            Label(new Rect(hBar.x + 6, hBar.y - 2, hBar.width - 10, 16), $"{shp}/{smax}", Color.white);
+        }
         if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; _equipSlotIndex = -1; return; }
         if (Button(new Rect(panel.x + 8, panel.y + 29, 96, 22), "Skills", _tab == 0)) { _tab = 0; _equipSlotIndex = -1; }
         if (Button(new Rect(panel.x + 107, panel.y + 29, 96, 22), "Equipment", _tab == 1)) { _tab = 1; _equipSlotIndex = -1; _equipPage = 0; }
@@ -231,15 +253,16 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
 
         bool combatOn = AICombatCommander.ModeText(agent).StartsWith("CombatAssist");
+        bool mineOn = AICombatCommander.IsMiningAssist(agent);
         float ay = panel.yMax - 28;
-        if (Button(new Rect(panel.x + 8, ay, 96, 22), active ? "Dismiss" : "Spawn", active))
+        if (Button(new Rect(panel.x + 8, ay, 70, 22), active ? "Dismiss" : "Spawn", active))
         {
             if (active) AIPlayerSpikeMod.DismissFromUi(_server, agent);
             else AIPlayerSpikeMod.SpawnFromUi(agent);
             _equipSlotIndex = -1;
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 107, ay, 96, 22), joined ? (combatOn ? "Stop" : "Fight") : "Offline", joined && combatOn))
+        if (Button(new Rect(panel.x + 82, ay, 70, 22), joined ? (combatOn ? "Stop" : "Fight") : "Offline", joined && combatOn))
         {
             if (joined)
             {
@@ -247,7 +270,12 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 _refreshAt = 0;
             }
         }
-        if (Button(new Rect(panel.x + 206, ay, 96, 22), "Recall"))
+        if (Button(new Rect(panel.x + 156, ay, 80, 22), mineOn ? "Mine: ON" : "Mine: OFF", mineOn))
+        {
+            AICombatCommander.SetMiningAssist(!mineOn, agent);
+            _refreshAt = 0;
+        }
+        if (Button(new Rect(panel.x + 240, ay, 62, 22), "Recall"))
         {
             int n = AICombatCommander.RecallAll(_server);
             ShowNotice(n > 0 ? $"Recalling {n} companion(s)..." : "No online companions to recall");
@@ -629,17 +657,27 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
     }
 
-    private string ReadCompanionHp(Entity companion)
+    private bool ReadCompanionHpValues(Entity companion, out int hp, out int maxHp)
     {
+        hp = 0; maxHp = 0;
         try
         {
             if (_server != null && _server.IsCreated && companion != Entity.Null && _server.EntityManager.Exists(companion) && _server.EntityManager.HasComponent<HealthCD>(companion))
             {
                 var h = _server.EntityManager.GetComponentData<HealthCD>(companion);
-                return $"HP {h.health}";
+                hp = h.health;
+                maxHp = h.maxHealth;
+                return maxHp > 0;
             }
         }
         catch { }
+        return false;
+    }
+
+    private string ReadCompanionHp(Entity companion)
+    {
+        if (ReadCompanionHpValues(companion, out int hp, out int maxHp))
+            return $"HP {hp}/{maxHp}";
         return "HP --";
     }
 
