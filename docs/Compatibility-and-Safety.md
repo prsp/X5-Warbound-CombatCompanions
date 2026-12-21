@@ -1,70 +1,111 @@
 # Compatibility & Safety
 
-แนวทางความปลอดภัยสำหรับ X5 Warbound (CombatCompanions) บน Core Keeper **1.3.1.3**
+แนวทางความปลอดภัยของ X5 Warbound (CombatCompanions) สำหรับ Core Keeper **1.3.1.3**
 
-## Steam Workshop-safe
+## Steam Workshop Safety
 
-เกณฑ์สำหรับ Build ที่เผยแพร่ผ่าน Steam Workshop:
+ค่าที่ตรวจพบใน Workshop asset `CombatCompanions.asset`:
 
-| เกณฑ์ | เป้าหมาย/สถานะ |
+| Setting | Current value |
 |---|---|
-| `requiredOn` | `0` — ไม่บังคับให้ผู้เล่นทุกคนติดตั้ง |
-| `System.Reflection` runtime references | `0` |
-| `HarmonyLib.Harmony` runtime references | `0` |
-| Harmony patches | ใช้ declarative `[HarmonyPatch]` ที่ Loader ค้นพบ ไม่สร้าง Harmony instance เอง |
+| `skipSafetyChecks` | `0` — ไม่ต้องเปิด Skip Safety Checks |
+| `requiredOn` | `0` — Host เป็นผู้จัดการ Companion; ไม่บังคับให้ผู้เล่นทุกคนติดตั้ง |
+| `disableHarmonyPatching` | `0` — declarative patching เปิดใช้งานผ่าน Loader |
 
-ค่า `requiredOn: 0` อยู่ใน Workshop asset ปัจจุบัน และ README ระบุแนวทางไม่มี Reflection/Harmony runtime references การตรวจ Release ต้องยืนยันจาก assembly ที่จะอัปโหลดจริงอีกครั้ง ไม่ใช่อาศัยข้อความในเอกสารเพียงอย่างเดียว
+Build constraint ที่โปรเจกต์ระบุและต้องคงไว้:
+
+- **0 runtime Reflection** — ไม่ใช้ `System.Reflection` เพื่อค้นหา/เรียก method แบบ runtime
+- **0 runtime Harmony instance/API use** — ไม่สร้างหรือจัดการ Harmony instance เอง
+- ใช้ declarative `[HarmonyPatch]` attributes ให้ PugMod Loader ค้นพบและ apply patch
+- การมี `using HarmonyLib` / `[HarmonyPatch]` ใน Source ไม่ได้แปลว่ามี runtime Reflection หรือสร้าง Harmony instance เอง
+
+README ของ Repository ระบุว่ามีการ compile ด้วย Roslyn และตรวจ IL ด้วย Mono.Cecil; ก่อนเผยแพร่ทุกครั้งควรตรวจ assembly ที่จะอัปโหลดจริงอีกครั้ง อย่าใช้เพียงข้อความใน README เป็นหลักฐานแทนไฟล์ Release
+
+## Host-only & Local Persistence
+
+- Chat command dispatcher ทำงานเฉพาะ Host ในโลกที่ Host เป็นผู้เปิด
+- `requiredOn: 0` หมายถึงไม่บังคับให้ Client ทุกคนติดตั้งม็อด
+- การเปิด/ปิดสมาชิกต่อโลกใช้ Local `PlayerPrefs` key `CombatCompanions_Members_<worldId>`
+- Mine / Food / Fish assist preferences และ Manual Slot Lock ถูกเก็บใน Local `PlayerPrefs` แยกตาม Companion ID
+- Talent tree data แยกตาม World ID และชื่อ Companion และซิงก์กลับ CharacterData
+
+## X5MultiPet Integration Boundary
+
+ช่วงช่อง `[27, 30)` เป็นพื้นที่สงวนของ X5MultiPet:
+
+- ห้ามอ่าน เขียน ย้าย หรือใช้เป็นพื้นที่ฝาก/สำรองไอเทม
+- Smart Quick Stack มี guard สำหรับช่วงสงวนนี้บน non-AI entity และไม่ฝากของจาก Host
+- Fishing Assist และ Talent helper มี guardrail ไม่ให้แตะช่วงช่องดังกล่าว
+- UI และ Inventory ของ Warbound ต้องแยกจาก `CharacterWindowUI` และ `playerInventoryUI`
+
+## DURABILITY-LOCK
+
+DURABILITY-LOCK ป้องกัน Durability ของอุปกรณ์/อาวุธ/เครื่องมือในช่องที่ติดตามไม่ให้ลดต่ำกว่าค่าที่บันทึกไว้:
+
+- เป็นการป้องกันการลด Durability ไม่ใช่ระบบซ่อมไอเทม หรือเติม Durability ให้เต็ม
+- เมื่อมีการ Equip / Unequip / Swap / Move ไอเทม ต้อง invalidate lock ของช่องที่เกี่ยวข้องก่อนสร้าง lock ใหม่
+- Summon Tome swap และ Quick Stack ต้องเรียก invalidation สำหรับช่องที่เปลี่ยน
+- ห้ามระบบ Inventory, Quick Stack หรือ Assist ทำให้ lock ของไอเทมเดิมถูกนำไปใช้กับไอเทมใหม่
+
+## Implemented: Smart Filtered Quick Stack & Slot Lock
+
+Smart Quick Stack เป็นการฝากทางเดียวจากกระเป๋า Companion ไปยังกล่องใกล้เคียง:
+
+- ระยะค้นหากล่อง: **10 tiles**
+- เริ่มตรวจจากช่องกระเป๋า Companion ตั้งแต่ slot `10` ขึ้นไป; ไม่ย้าย Hotbar
+- ฝากเฉพาะไอเทมที่มีกองชนิด/Variation เดียวกันอยู่ในกล่องเป้าหมายแล้ว
+- เติม Stack ที่ยังไม่เต็มก่อน; หาก Stack เดิมเต็ม ใช้ช่องว่างในกล่องที่มีไอเทมชนิดนั้นอยู่
+- ข้ามกล่องที่ Host กำลังเปิดอยู่
+- Quick Stack All ใช้แผนจำลองความจุกล่องร่วมกันทั้งปาร์ตี้ก่อนย้าย ลดความเสี่ยง Stack overflow และไอเทมตกพื้น
+
+### 8-layer protected keep filter
+
+1. Manual Slot Lock
+2. Weapons, tools และ mining tools
+3. Equipment, accessories, bags, lanterns, pets และไอเทมที่ไม่ Stackable
+4. Potions, elixirs และ healing consumables
+5. Cooked food
+6. Emergency raw food — เก็บกองอาหารดิบที่ใหญ่ที่สุดไว้อย่างน้อยหนึ่งกอง หากไม่มี Cooked Food
+7. Torches และแหล่งกำเนิดแสงแบบวางได้
+8. Arrows, ammunition, bombs และ explosives
+
+### Manual Slot Lock
+
+- Middle-click หรือ Shift + Left-click บนช่องใน Bag เพื่อสลับ Lock
+- ช่องที่ล็อกแสดงเครื่องหมาย `L`
+- Lock ถูกบันทึกแยกตาม Companion ID ใน Local `PlayerPrefs`
+- Quick Stack จะข้ามช่องที่ถูกล็อก
+
+## Other Implemented Systems
+
+- **Fishing Assist:** Host-stance detection, fishing spot/stand reservations, bag-full and threat checks; ดู [Fishing Assist](Fishing-Assist.md)
+- **Real Skill Talent Trees:** ใช้ 12 vanilla skill trees, manual allocation, free reset และ role-based Auto-Perk
+- **Summon Tome Auto-Cast:** ใช้ `ObjectType.SummoningWeapon`, อ่าน Max Minions จริงจาก Condition Effects และคืน Tome ไปช่องเดิมหลัง swap จาก Bag
 
 ## Integration Guardrails — ห้ามแตะ
 
-ข้อกำหนดเหล่านี้เป็นกฎเหล็กสำหรับการแก้ไข/เพิ่มฟีเจอร์:
+1. ห้ามแก้หรือ Hook เพื่อเปลี่ยนพฤติกรรมของ `AIGrave`
+2. ห้ามแก้ `CharacterWindowUI`
+3. ห้ามแก้ `playerInventoryUI`
+4. ห้ามอ่าน/เขียน/ย้าย/สงวน X5MultiPet slots `[27, 30)`
+5. ต้องรักษา DURABILITY-LOCK เมื่อมีการ Equip, Swap, Move หรือฝากไอเทม
 
-1. **ห้ามแก้หรือ Hook เพื่อเปลี่ยนพฤติกรรมของ `AIGrave`** — ระบบ Grave Recovery เป็นขอบเขตแยก
-2. **ห้ามแก้ `CharacterWindowUI`**
-3. **ห้ามแก้ `playerInventoryUI`**
-4. **ห้ามอ่าน/เขียน/ย้าย/สงวนช่อง `[27, 30)` ของ X5MultiPet** — ถือเป็นพื้นที่ที่ม็อด X5MultiPet เป็นเจ้าของ
-5. **เคารพ DURABILITY-LOCK** — ห้ามระบบ Equip, Inventory, Quick Stack หรือ Assist ทำให้ lock สูญเสียความถูกต้องหรือทำให้ Durability ลดลง
+## Planned Features
 
-### DURABILITY-LOCK
+ยังเป็นงานในอนาคต ไม่ใช่ Implementation ปัจจุบัน:
 
-ระบบปัจจุบันติดตาม Durability ของอุปกรณ์/อาวุธ/เครื่องมือในช่องที่ป้องกันของ Companion และคืนค่าหากค่าลดลงต่ำกว่าค่าที่ล็อกไว้
-
-- เป็นการป้องกัน Durability ลดลง ไม่ใช่ระบบซ่อมไอเทม
-- การเปลี่ยน/สลับ/ย้ายไอเทมต้อง invalidate lock ของช่องนั้นก่อนสร้าง lock ใหม่
-- ห้ามยกระดับเป็นการเติม Durability หรือซ่อมอัตโนมัติโดยไม่ได้ออกแบบและทดสอบแยก
-
-## X5MultiPet Compatibility
-
-- HUD ของ Warbound เป็น UI แยก ไม่แก้หน้าต่าง Inventory/Character ของเกม
-- ห้ามใช้ช่วงช่อง `[27, 30)` ซึ่งสงวนให้ X5MultiPet
-- การเพิ่มระบบ Inventory ต้องตรวจ slot ownership และทดสอบเปิดใช้ร่วมกับ X5MultiPet ทุกครั้ง
-
-## Planned: Smart Filtered Quick Stack
-
-**ยังเป็นสเปกต่อยอด ไม่ใช่ฟีเจอร์ที่ยืนยันว่ามีใน Release ปัจจุบัน**
-
-เป้าหมาย: ฝากของจาก Companion/ผู้เล่นลงกล่องแบบทางเดียว พร้อมตัวกรองป้องกันของสำคัญ
-
-ชั้นการป้องกันที่ต้องมี:
-
-1. ของสำคัญ/Quest/Progression items
-2. อุปกรณ์สวมใส่และ Loadout ที่ต้องเก็บไว้
-3. เครื่องมือ/อาวุธที่ถูกใช้งานหรือมี Durability lock
-4. คบเพลิง (Torches)
-5. ลูกธนูและกระสุน (Arrows / Ammunition) รวมถึงระเบิด (Bombs)
-
-ข้อกำหนดเพิ่มเติม:
-- **One-way deposit:** ฝากเข้ากล่องเท่านั้น ห้ามดึงของจากกล่องกลับเข้ากระเป๋าโดยอัตโนมัติ
-- ต้องตรวจ slot ownership และไม่แตะ X5MultiPet `[27, 30)`
-- ต้องรักษา DURABILITY-LOCK เมื่อมีการย้าย/สลับไอเทม
-- ต้องรายงานรายการที่ถูกข้ามและเหตุผล เพื่อให้ผู้เล่นตรวจสอบได้
+- Radial Command Wheel
+- Tactical Stances
+- Multi-language localization ผ่าน `AILoc.cs`
 
 ## Release Checklist
 
-- [ ] ตรวจ `requiredOn: 0` ใน Workshop asset ที่ใช้เผยแพร่
-- [ ] ตรวจ IL/runtime references: ไม่มี `System.Reflection` และ `HarmonyLib.Harmony`
-- [ ] ยืนยันว่าไม่แตะ UI ที่สงวนไว้
+- [ ] ตรวจ `skipSafetyChecks: 0` และ `requiredOn: 0` ใน Workshop asset ที่จะเผยแพร่
+- [ ] ตรวจ IL/runtime references: 0 runtime Reflection และ 0 runtime Harmony instance/API use
+- [ ] ยืนยันว่าใช้ declarative `[HarmonyPatch]` เท่านั้น
 - [ ] ยืนยันว่าไม่มีการเข้าถึง X5MultiPet slots `[27, 30)`
-- [ ] ทดสอบ Durability lock หลัง Equip / Unequip / Inventory Move
+- [ ] ทดสอบ DURABILITY-LOCK หลัง Equip / Unequip / Inventory Move / Quick Stack / Summon swap
 - [ ] ทดสอบเปิดร่วมกับ X5MultiPet
+- [ ] ทดสอบ Fish / Food / Mine พร้อมกันและระหว่าง Combat
+- [ ] ทดสอบ Talent save หลัง Dismiss / Spawn และเข้าโลกใหม่
 - [ ] ทดสอบใน Core Keeper 1.3.1.3
