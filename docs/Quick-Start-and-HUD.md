@@ -1,77 +1,123 @@
 # Quick Start & HUD
 
-คู่มือสำหรับ X5 Warbound บน Core Keeper **1.3.1.3** อ้างอิง Source ปัจจุบันของ branch `main`
-
-> **สถานะเอกสาร:** ปุ่มและคำสั่งที่ระบุว่า Implemented มีอยู่ในโค้ดปัจจุบัน ส่วน `Cfg`, Party Settings Matrix และ Batch Actions ยังไม่พบ implementation ใน `main` จึงระบุเป็น Planned / Not Implemented
+คู่มือ X5 Warbound สำหรับ Core Keeper **1.3.1.3** อ้างอิง Source ล่าสุดบน `main`
 
 ## เริ่มใช้งาน
 
-1. เปิดโลกแบบ **Host** — คำสั่งแชต `/ai` รับจาก Host เท่านั้น
-2. เปิดใช้งาน Companion ที่ต้องการด้วย `/ai <member> on`
-3. ใช้ `/ai <member> fight` เพื่อให้ Companion ติดตามและต่อสู้
-4. ใช้ `/ai <member> status` หรือ `/ai status` เพื่อตรวจสถานะ
-5. ใช้ `/ai <member> stop` เพื่อพักการติดตาม/ต่อสู้ และ `/ai recall` เพื่อเรียก Companion กลับ
+1. เปิดโลกในฐานะ **Host** — คำสั่งแชต `/ai` รับจาก Host ของโลกเท่านั้น
+2. เปิดสมาชิกด้วย `/ai <member> on` หรือใช้ **Spawn All** ในหน้า Cfg
+3. ใช้ `/ai <member> fight` หรือ **Fight All** เพื่อเปิด Combat Assist
+4. คลิกชื่อสมาชิกบน HUD เพื่อเปิดหน้า Skills / Equipment / Bag
+5. ใช้ `/ai <member> stop` หรือ **Stop All** เพื่อหยุด และ `/ai recall` / **Recall All** เพื่อเรียกกลับ
 
-สมาชิกทั้งสี่:
-
-| HUD tab | Chat selector | บทบาท |
+| HUD tab | Chat selector | Role |
 |---|---|---|
-| Tank | `tank` หรือ `claude` | Companion 1 |
-| Fighter | `fighter` หรือ `gpt` | Companion 2 |
-| Mage | `mage` หรือ `gemini` | Companion 3 |
-| Ranger | `ranger` หรือ `grok` | Companion 4 |
+| Tank | `tank` / `claude` | Tank |
+| Fighter | `fighter` / `gpt` | Fighter |
+| Mage | `mage` / `gemini` | Mage |
+| Ranger | `ranger` / `grok` | Ranger |
 
-## HUD Bar
+## Companion HUD
 
-แถบด้านบนเป็น IMGUI panel แยกจากหน้าต่าง Inventory ของเกม
+- แถบด้านบนมีปุ่มของ Tank / Fighter / Mage / Ranger พร้อมแถบ HP ของสมาชิกที่ Online
+- คลิกชื่อสมาชิกเพื่อเลือก/ยกเลิกการเลือกและเปิดแผงข้อมูล
+- ปุ่ม `Cfg` เปิดศูนย์บัญชาการปาร์ตี้
+- ปุ่ม `-` / `+` ซ่อนหรือแสดงแถบ HUD
+- Grip ด้านซ้ายลากเพื่อย้ายตำแหน่ง; คลิกขวาที่ Grip เพื่อคืนตำแหน่งเริ่มต้น
+- ตำแหน่งและสถานะ HUD ถูกเก็บใน Local `PlayerPrefs`
+- เมื่อเปิด Inventory (`TAB`) แถบ HUD ยังแสดงได้ตามกติกา visibility ของ UI
 
-| ส่วน | การทำงาน |
-|---|---|
-| Tank / Fighter / Mage / Ranger | เลือก Companion เพื่อดูข้อมูลของสมาชิก |
-| HP strip | แสดงแถบ HP ของ Companion ที่ Online |
-| `-` / `+` | ซ่อนหรือแสดง HUD |
-| Grip ด้านซ้าย | ลากเพื่อย้ายตำแหน่ง |
-| Right-click ที่ Grip | คืนตำแหน่ง HUD เป็นค่าเริ่มต้น |
+## Skills — Real Talent Trees
 
-- HUD ซ่อนเมื่อเปิด Map หรือ Pause Menu
-- เมื่อเปิด Inventory ด้วย `TAB` แถบด้านบนยังแสดงได้ แม้ปิด HUD ไว้
-- แผงรายละเอียดเปิดใช้งานร่วมกับ Inventory (`TAB`) และแสดงข้อมูล Skills, Equipment และ Bag
-- คลิกแท็บ Companion เพื่อเลือก/ยกเลิกการเลือกสมาชิก
+ระบบ Skill Talent ใช้ข้อมูล Talent Tree ของเกมจริงบน ServerWorld:
+
+- มี **12 สายสกิล**; แต่ละสายมี **8 โหนด**
+- ได้แต้ม Talent ตามกติกาเกม: **1 แต้มต่อทุก 5 Skill Levels**
+- คลิกชื่อสกิลในแท็บ **Skills** เพื่อเปิดผังโหนดของสกิลนั้น
+- คลิกโหนดที่ปลดล็อกแล้วเพื่อจัดสรรแต้มทีละขั้น; แต่ละโหนดอัปได้สูงสุด 5 Rank และ Tier ต้องผ่านแต้มที่กำหนด
+- **Auto-Perk** จัดแต้มให้อัตโนมัติตามบทบาทของ Companion
+- **Reset** คืนแต้มของสกิลนั้นฟรี; ไม่หักเหรียญจาก Host
+- **Auto-Perk All (+N)** ใน Cfg กระจายแต้มที่ยังไม่ใช้ให้สมาชิกที่ Online
+- ข้อมูล Talent แยกตาม World ID และชื่อ Companion และซิงก์กลับ CharacterData / Local `PlayerPrefs`
 
 ## Party · Settings (Cfg)
 
-**ยังไม่มีหน้าต่าง `Party · Settings (Cfg)` ใน Source ปัจจุบัน**
+หน้า Cfg รวมคำสั่งควบคุมทีมไว้ในที่เดียว
 
-รายการต่อไปนี้เป็นสเปกที่ต้องทำก่อนจึงจะใช้งานได้:
+### Master Assist Toggles
 
-| รายการที่วางแผน | ความหมาย |
+| ปุ่ม | การทำงาน |
 |---|---|
-| Master Assist Toggles | `All Mine / All Food / All Fish` ควบคุม Assist ของสมาชิกเป็นกลุ่ม |
-| Per-Companion Matrix | เปิด/ปิด Assist แยกตาม Companion |
-| `Spawn All` | เปิดใช้งานสมาชิกทั้งหมด |
-| `Fight All` | สั่งสมาชิกที่ Online เข้าสู่ Combat Assist |
-| `Stop All` | สั่งสมาชิกที่ Online หยุดและเข้า Idle |
-| `Dismiss All` | ปิดสมาชิกทั้งหมด |
+| `All Mine` | เปิด/ปิด Mining Assist ให้สมาชิกทั้งสี่ |
+| `All Food` | เปิด/ปิด Food / Forage Assist ให้สมาชิกทั้งสี่ |
+| `All Fish` | เปิด/ปิด Fishing Assist ให้สมาชิกทั้งสี่ |
+
+### Per-Companion Matrix
+
+แต่ละแถวควบคุมสมาชิกหนึ่งตัว:
+
+| Control | การทำงาน |
+|---|---|
+| `Join / Off` | Spawn หรือ Dismiss สมาชิก |
+| `Fight / Stop` | เปิดหรือหยุด Combat Assist |
+| `Mine` | สลับ Mining Assist รายตัว |
+| `Food` | สลับ Forage Assist รายตัว |
+| `Fish` | สลับ Fishing Assist รายตัว |
+
+### Party Batch Actions
+
+| ปุ่ม | การทำงาน |
+|---|---|
+| `Spawn All` | Spawn สมาชิกที่ยังไม่ Active |
+| `Fight All` | ให้สมาชิกที่ Online เข้าสู่ Combat Assist |
+| `Stop All` | หยุด Combat Assist ของสมาชิกที่ Online |
+| `Dismiss All` | Dismiss สมาชิกที่ Active |
 | `Recall All` | เรียกสมาชิกที่ Online กลับหา Host |
-| `Reset HUD` | คืนตำแหน่ง/สถานะ HUD ตามค่าเริ่มต้น |
+| `Reset HUD` | คืนตำแหน่ง HUD เป็นค่าเริ่มต้น |
 
-ระหว่างที่ยังไม่มี Cfg ให้ใช้ Chat Commands ตาม [Commands](Commands.md)
+ปุ่มเพิ่มเติม:
+- **Quick Stack All** เรียก Smart Quick Stack ให้สมาชิกทั้งปาร์ตี้
+- **Auto-Perk All (+N)** จัดสรรแต้ม Talent ที่ยังเหลือให้สมาชิกที่ Online
 
-## การบันทึกค่า (PlayerPrefs)
+สถานะ Mine / Food / Fish และการล็อกช่องกระเป๋าถูกเก็บใน Local `PlayerPrefs` ตาม ID ของ Companion
 
-ค่าที่ Source ปัจจุบันบันทึกด้วย Unity `PlayerPrefs`:
+## Equipment & Bag
 
-| ค่า | Key / รูปแบบ |
-|---|---|
-| สมาชิกที่เปิดใช้งานในแต่ละโลก | `CombatCompanions_Members_<worldId>` — รายชื่อ ID คั่นด้วย comma |
-| สถานะ HUD | `CombatCompanions_HudEnabled` |
-| มีตำแหน่ง HUD แบบกำหนดเอง | `CombatCompanions_HasPos` |
-| ตำแหน่ง X / Y ของ HUD | `CombatCompanions_BarX`, `CombatCompanions_BarY` |
+- **Equipment** ใช้ดูและจัดการช่องอุปกรณ์ของ Companion
+- **Bag** แสดงไอเทมในกระเป๋า พร้อมจำนวน/ค่า Durability ตามชนิดไอเทม
+- คลิกขวาที่ไอเทมใน Bag เพื่อส่งไอเทมกลับ Host ตามคำสั่ง UI
+- ปุ่ม **Quick Stack** ในหน้า Bag ฝากไอเทมที่ผ่านตัวกรองลงกล่องใกล้ตัว
+- ปุ่ม **Quick Stack All** ใน Cfg ทำงานกับสมาชิกทั้งทีม
 
-การเปลี่ยนค่าจะเรียก `PlayerPrefs.Save()` เพื่อบันทึกทันที ค่าการเปิดใช้งาน Companion แยกตาม World ID ส่วนตำแหน่งและการแสดง HUD เป็นค่าฝั่งเครื่องผู้เล่น
+### Manual Slot Lock
 
-## เอกสารที่เกี่ยวข้อง
+ล็อกช่องเพื่อป้องกันไม่ให้ Quick Stack ย้ายไอเทมในช่องนั้น:
 
-- [Commands](Commands.md)
-- [Fishing Assist](Fishing-Assist.md)
-- [Compatibility & Safety](Compatibility-and-Safety.md)
+- **Middle-click** หรือ **Shift + Left-click** ที่ช่องกระเป๋าเพื่อสลับสถานะ Lock
+- ช่องที่ล็อกจะแสดงตัวอักษร **L** พร้อมกรอบ/สัญลักษณ์สีทอง
+- คลิกซ้ำด้วยวิธีเดิมเพื่อปลดล็อก
+- สถานะล็อกบันทึกแยกตาม Companion ใน Local `PlayerPrefs`
+
+## Summon Combat
+
+เมื่อ Companion อยู่ใน Combat Assist และมีศัตรูที่เข้าเงื่อนไข:
+
+- ระบบตรวจหาอาวุธประเภท `SummoningWeapon` ใน Inventory
+- เรียกใช้ Tome เพื่อเสก Minion จนถึงเพดานจริงของตัวละคร ซึ่งอ่านจาก Condition Effects ของ Companion
+- หาก Tome อยู่ในช่องกระเป๋า ระบบย้ายชั่วคราวไป Hotbar แล้วคืนกลับช่องเดิมหลังจบการร่าย
+- การสลับช่องจะ invalidate DURABILITY-LOCK ของช่องที่ได้รับผลกระทบก่อน
+
+## ข้อควรทราบ
+
+- คำสั่งแชตเป็น **Host-only**
+- Cfg, HUD, Talent และ Inventory UI เป็นระบบของ Warbound แยกจากหน้าต่างหลักของเกม
+- ห้ามแก้/แตะ `AIGrave`, `CharacterWindowUI`, `playerInventoryUI` หรือ X5MultiPet slots `[27, 30)`
+- DURABILITY-LOCK ป้องกัน Durability ลดลง ไม่ใช่การซ่อมไอเทมฟรี
+
+## Planned Features
+
+ยังไม่ใช่ฟีเจอร์ใน Source ปัจจุบัน:
+
+- Radial Command Wheel
+- Tactical Stances
+- Multi-language localization ผ่าน `AILoc.cs`
