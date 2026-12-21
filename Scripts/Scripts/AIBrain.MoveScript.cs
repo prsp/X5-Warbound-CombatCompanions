@@ -708,6 +708,14 @@ public static partial class AIBrain
             AIPlayerSpikeMod.Log($"DECISION #{run.Id} SCRIPT dropped (host command running before apply) area=move");
             return;
         }
+        // Let active Mining/Forage Assist skill finish without Follow/Wait overwriting it (combat/hazards/eat still interrupt).
+        if (Goal.kind == GoalKind.Follow
+            && AICombatCommander.IsAssistOwningSkill()
+            && (c == null || c.kind == "follow" || c.kind == "wait"))
+        {
+            ClearUnappliedCommit(run.St, c);
+            return;
+        }
         if (TryGetActiveDestApproach(out var approachState))
         {
             if (!string.Equals(run.ApproachTargetKey, approachState.TargetKey ?? "", StringComparison.Ordinal))

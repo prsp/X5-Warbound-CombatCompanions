@@ -198,9 +198,28 @@ public partial class AIPlayerSpikeMod
                     Reply($"{AiName}: CombatAssist mode ON (following you & fighting enemies).");
                 }
                 break;
+            case "hud":
+            {
+                if (order > 0) break;
+                string hudArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                bool nextHud = hudArg == "on" ? true : hudArg == "off" ? false : !AIInfoPanel.HudEnabled;
+                AIInfoPanel.SetHudEnabled(nextHud);
+                Reply($"HUD bar: {(nextHud ? "ON" : "OFF")} (TAB always shows it).");
+                break;
+            }
+            case "forage":
+            case "food":
+            {
+                string fArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                bool nextForage = fArg == "on" ? true : fArg == "off" ? false : !AICombatCommander.IsForageAssist();
+                AICombatCommander.SetForageAssist(nextForage);
+                Reply($"{AiName}: Forage Assist {(nextForage ? "ON" : "OFF")}.");
+                break;
+            }
             case "mine":
             {
-                string mineArg = parts.Length > 1 ? parts[1].ToLowerInvariant() : "";
+                // parts[0] = "/ai", parts[1] = "mine" (member/all already stripped), parts[2] = "on"|"off"
+                string mineArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
                 bool nextMine = mineArg == "on" ? true : mineArg == "off" ? false : !AICombatCommander.IsMiningAssist();
                 AICombatCommander.SetMiningAssist(nextMine);
                 Reply($"{AiName}: Mining Assist {(nextMine ? "ON" : "OFF")}.");
@@ -442,14 +461,14 @@ public partial class AIPlayerSpikeMod
 
     private static void FlushReplies()
     {
+        var cw = Manager.ui != null ? Manager.ui.chatWindow : null;
+        if (cw == null) return;
         while (_pendingReplies.Count > 0)
         {
             string msg = _pendingReplies.Dequeue();
             if (string.IsNullOrEmpty(msg)) continue;
             try
             {
-                var cw = Manager.ui != null ? Manager.ui.chatWindow : null;
-                if (cw == null) continue;
                 // MessageTextType.None (default) is not in ChatWindow.freePools and throws KeyNotFoundException.
                 try
                 {

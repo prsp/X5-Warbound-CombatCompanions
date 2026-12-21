@@ -28,11 +28,32 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private const string PrefHasPos = "CombatCompanions_HasPos";
     private const string PrefBarX = "CombatCompanions_BarX";
     private const string PrefBarY = "CombatCompanions_BarY";
+    private const string PrefHudEnabled = "CombatCompanions_HudEnabled";
+    private static bool _hudEnabled = true;
+    private static bool _hudPrefLoaded;
     private bool _hasCustomPos;
     private Vector2 _customBarPos;
     private bool _isDragging;
     private Vector2 _dragOffset;
     private bool _posLoaded;
+
+    private static void EnsureHudPrefLoaded()
+    {
+        if (_hudPrefLoaded) return;
+        _hudPrefLoaded = true;
+        _hudEnabled = PlayerPrefs.GetInt(PrefHudEnabled, 1) == 1;
+    }
+    internal static bool HudEnabled { get { EnsureHudPrefLoaded(); return _hudEnabled; } }
+    internal static void SetHudEnabled(bool on)
+    {
+        _hudPrefLoaded = true;
+        _hudEnabled = on;
+        if (!on && _instance != null && !_instance.IsInventoryOpen)
+            _instance._selected = -1;
+        PlayerPrefs.SetInt(PrefHudEnabled, on ? 1 : 0);
+        PlayerPrefs.Save();
+        AIPlayerSpikeMod.Log($"AI-UI: HUD bar {(on ? "ON" : "OFF")}");
+    }
 
     private AIUiLayout Layout => new AIUiLayout(Screen.width, Screen.height);
     private void EnsurePosLoaded()
@@ -116,30 +137,27 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
     }
 
-    // Show only when the player opens their inventory/equipment (Tab), like X5MultiPet.
     // Always hides when Map or Pause Menu is active.
-    private bool Visible
-    {
-        get
-        {
-            if (!_hosted || !_inputPatched || !AICompactFont.Ready || !Layout.Fits || Manager.main == null || Manager.main.player == null || Manager.ui == null)
-                return false;
-            if (Manager.ui.isShowingMap || (Manager.menu != null && Manager.menu.IsAnyMenuActive()))
-                return false;
-            bool allowWithInventory = _selected >= 0 && (_tab == 1 || _tab == 2);
-            return Manager.ui.isAnyInventoryShowing || Manager.ui.isPlayerEquipmentShowing || Manager.ui.isVanitySlotsShowing;
-        }
-    }
+    // Top bar shows when hudEnabled OR inventory (TAB) is open (TAB overrides hudEnabled=false).
+    // Detail panel only opens while inventory (TAB) is open.
+    private bool IsMapOrMenuOpen => Manager.ui == null || Manager.ui.isShowingMap || (Manager.menu != null && Manager.menu.IsAnyMenuActive());
+    private bool IsInventoryOpen => Manager.ui != null && (Manager.ui.isAnyInventoryShowing || Manager.ui.isPlayerEquipmentShowing || Manager.ui.isVanitySlotsShowing);
+    private bool CanDrawBase => _hosted && _inputPatched && AICompactFont.Ready && Layout.Fits && Manager.main != null && Manager.main.player != null && !IsMapOrMenuOpen;
+    private bool ShowTopBar => CanDrawBase && (HudEnabled || IsInventoryOpen);
+    private bool ShowPanel => ShowTopBar && _selected >= 0;
+    private bool Visible => ShowPanel;
 
     private bool SampleCapture()
     {
         var mouse = Input.mousePosition;
         int scale = Layout.Scale;
         var point = new Vector2(mouse.x / scale, (Screen.height - mouse.y) / scale);
-        bool inside = Bar.Contains(point) || (_selected >= 0 && Panel.Contains(point));
+        bool showBar = ShowTopBar;
+        bool showPan = ShowPanel;
+        bool inside = (showBar && Bar.Contains(point)) || (showPan && Panel.Contains(point));
         int buttons = (Input.GetMouseButton(0) ? 1 : 0) | (Input.GetMouseButton(1) ? 2 : 0) | (Input.GetMouseButton(2) ? 4 : 0);
         int pressed = (Input.GetMouseButtonDown(0) ? 1 : 0) | (Input.GetMouseButtonDown(1) ? 2 : 0) | (Input.GetMouseButtonDown(2) ? 4 : 0);
-        return _capture.Evaluate(Visible, inside, buttons, Time.frameCount, pressed);
+        return _capture.Evaluate(showBar || showPan, inside, buttons, Time.frameCount, pressed);
     }
 
     private static bool Block(PlayerInput input) => _instance != null && Manager.main != null && Manager.main.player != null
@@ -150,7 +168,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
     private void OnGUI()
     {
-        if (!Visible) { _isDragging = false; return; }
+        if (!ShowTopBar) { _isDragging = false; return; }
         Matrix4x4 oldMatrix = GUI.matrix;
         int oldDepth = GUI.depth;
         try
@@ -167,7 +185,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
     {
         if (_button == null) _button = new GUIStyle(GUI.skin.button) { padding = new RectOffset(0, 0, 0, 0) };
         Rect bar = Bar;
-        HandleDrag(bar, _selected >= 0 ? Panel : Rect.zero);
+        HandleDrag(bar, ShowPanel ? Panel : Rect.zero);
         bar = Bar;
         FillRect(bar, new Color(.08f, .06f, .04f, .94f));
         DrawBorder(bar, new Color(.48f, .35f, .20f, .9f), 1f);
@@ -175,8 +193,14 @@ internal sealed class AIInfoPanel : MonoBehaviour
         Rect grip = new Rect(bar.x + 2, bar.y + 3, 18, 22);
         FillRect(grip, new Color(.22f, .16f, .09f, .95f));
         Label(new Rect(grip.x + 3, grip.y + 3, 14, 16), "::", new Color(.78f, .64f, .44f));
-        float tabsX = bar.x + 22f;
-        float tabsW = Width - 26f;
+        // Compact hide/fold button next to grip (saves hudEnabled=false; TAB still overrides visibility)
+        Rect hideBtn = new Rect(bar.x + 22, bar.y + 3, 16, 22);
+        if (Button(hideBtn, HudEnabled ? "-" : "+", !HudEnabled))
+        {
+            SetHudEnabled(!HudEnabled);
+        }
+        float tabsX = bar.x + 40f;
+        float tabsW = Width - 44f;
         float bw = (tabsW - (AIAgent.All.Length - 1) * 2f) / AIAgent.All.Length;
         for (int i = 0; i < AIAgent.All.Length; i++)
         {
@@ -193,16 +217,16 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
             // Compact HP bar along the bottom edge of each online companion's tab button
             Entity ce = AIPlayerSpikeMod.ServerPlayerOf(ag);
-            if (ReadCompanionHpValues(ce, out int chp, out int cmax) && cmax > 0)
+            if (AIPlayerSpikeMod.IsJoined(ag) && ReadCompanionHpValues(ce, out int chp, out int cmax) && cmax > 0)
             {
-                float ratio = Mathf.Clamp01((float)chp / cmax);
+                float ratio = Mathf.Clamp01((float)Mathf.Clamp(chp, 0, cmax) / cmax);
                 Rect barBg = new Rect(r.x + 2f, r.yMax - 4f, r.width - 4f, 3f);
                 FillRect(barBg, new Color(.1f, .05f, .05f, .85f));
                 Color hpCol = ratio > 0.5f ? new Color(.30f, .88f, .40f, 1f) : ratio > 0.25f ? new Color(.95f, .78f, .25f, 1f) : new Color(.95f, .28f, .25f, 1f);
                 FillRect(new Rect(barBg.x, barBg.y, barBg.width * ratio, barBg.height), hpCol);
             }
         }
-        if (_selected < 0) { DrawCursorOverlay(bar, Rect.zero); return; }
+        if (!ShowPanel) { DrawCursorOverlay(bar, Rect.zero); return; }
 
         Rect panel = Panel;
         FillRect(panel, new Color(.14f, .10f, .06f, .96f));
@@ -254,15 +278,17 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
         bool combatOn = AICombatCommander.ModeText(agent).StartsWith("CombatAssist");
         bool mineOn = AICombatCommander.IsMiningAssist(agent);
+        bool forageOn = AICombatCommander.IsForageAssist(agent);
         float ay = panel.yMax - 28;
-        if (Button(new Rect(panel.x + 8, ay, 70, 22), active ? "Dismiss" : "Spawn", active))
+        // 5 buttons sized cleanly for Width = 310px (6px margins, 3px gaps: 6+58+3+52+3+62+3+62+3+52 = 304)
+        if (Button(new Rect(panel.x + 6, ay, 58, 22), active ? "Dismiss" : "Spawn", active))
         {
             if (active) AIPlayerSpikeMod.DismissFromUi(_server, agent);
             else AIPlayerSpikeMod.SpawnFromUi(agent);
             _equipSlotIndex = -1;
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 82, ay, 70, 22), joined ? (combatOn ? "Stop" : "Fight") : "Offline", joined && combatOn))
+        if (Button(new Rect(panel.x + 67, ay, 52, 22), joined ? (combatOn ? "Stop" : "Fight") : "Offline", joined && combatOn))
         {
             if (joined)
             {
@@ -270,12 +296,17 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 _refreshAt = 0;
             }
         }
-        if (Button(new Rect(panel.x + 156, ay, 80, 22), mineOn ? "Mine: ON" : "Mine: OFF", mineOn))
+        if (Button(new Rect(panel.x + 122, ay, 62, 22), mineOn ? "Mine ON" : "MineOFF", mineOn))
         {
             AICombatCommander.SetMiningAssist(!mineOn, agent);
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 240, ay, 62, 22), "Recall"))
+        if (Button(new Rect(panel.x + 187, ay, 62, 22), forageOn ? "Food ON" : "FoodOFF", forageOn))
+        {
+            AICombatCommander.SetForageAssist(!forageOn, agent);
+            _refreshAt = 0;
+        }
+        if (Button(new Rect(panel.x + 252, ay, 52, 22), "Recall"))
         {
             int n = AICombatCommander.RecallAll(_server);
             ShowNotice(n > 0 ? $"Recalling {n} companion(s)..." : "No online companions to recall");
@@ -448,26 +479,22 @@ internal sealed class AIInfoPanel : MonoBehaviour
             var ev = Event.current;
             if (hovered && ev != null)
             {
-                if (ev.type == EventType.MouseUp && ev.button == 0 && drag.IsHolding)
+                if (ev.type == EventType.MouseDown && ev.button == 0 && drag.IsHolding)
                 {
                     AIEquipHelper.TryDropHostItem(_server, companion, drag, def, out string msg);
                     ShowNotice(msg);
                     _refreshAt = 0;
                     ev.Use();
                 }
-                else if (ev.type == EventType.MouseDown && ev.button == 0)
+                else if (ev.type == EventType.MouseUp && ev.button == 0 && drag.IsHolding)
                 {
-                    if (drag.IsHolding)
-                    {
-                        AIEquipHelper.TryDropHostItem(_server, companion, drag, def, out string msg);
-                        ShowNotice(msg);
-                        _refreshAt = 0;
-                    }
-                    else
-                    {
-                        _equipSlotIndex = slotIdx;
-                        _equipPage = 0;
-                    }
+                    // Swallow MouseUp so it never clicks through to the slot picker after dropping on MouseDown.
+                    ev.Use();
+                }
+                else if (ev.type == EventType.MouseDown && ev.button == 0 && !drag.IsHolding)
+                {
+                    _equipSlotIndex = slotIdx;
+                    _equipPage = 0;
                     ev.Use();
                 }
                 else if (ev.type == EventType.MouseDown && ev.button == 1 && vis.ItemId != ObjectID.None)
@@ -569,11 +596,15 @@ internal sealed class AIInfoPanel : MonoBehaviour
             var ev = Event.current;
             if (hovered && ev != null)
             {
-                if ((ev.type == EventType.MouseUp || ev.type == EventType.MouseDown) && ev.button == 0 && drag.IsHolding)
+                if (ev.type == EventType.MouseDown && ev.button == 0 && drag.IsHolding)
                 {
                     AIEquipHelper.TryDropToBagSlot(_server, companion, drag, s, out string msg);
                     ShowNotice(msg);
                     _refreshAt = 0;
+                    ev.Use();
+                }
+                else if (ev.type == EventType.MouseUp && ev.button == 0 && drag.IsHolding)
+                {
                     ev.Use();
                 }
                 else if (ev.type == EventType.MouseDown && ev.button == 1 && vis.ItemId != ObjectID.None)
@@ -662,11 +693,18 @@ internal sealed class AIInfoPanel : MonoBehaviour
         hp = 0; maxHp = 0;
         try
         {
-            if (_server != null && _server.IsCreated && companion != Entity.Null && _server.EntityManager.Exists(companion) && _server.EntityManager.HasComponent<HealthCD>(companion))
+            if (_server != null && _server.IsCreated && companion != Entity.Null
+                && _server.EntityManager.Exists(companion)
+                && !_server.EntityManager.HasComponent<Disabled>(companion)
+                && _server.EntityManager.HasComponent<HealthCD>(companion))
             {
-                var h = _server.EntityManager.GetComponentData<HealthCD>(companion);
-                hp = h.health;
-                maxHp = h.maxHealth;
+                var em = _server.EntityManager;
+                var h = em.GetComponentData<HealthCD>(companion);
+                maxHp = em.HasBuffer<SummarizedConditionEffectsBuffer>(companion)
+                    ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(companion))
+                    : h.maxHealth;
+                if (maxHp <= 0) maxHp = h.maxHealth;
+                hp = Mathf.Clamp(h.health, 0, maxHp > 0 ? maxHp : Math.Max(0, h.health));
                 return maxHp > 0;
             }
         }

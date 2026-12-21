@@ -1334,15 +1334,24 @@ public static class AIItems
         for (int i = 0; i < 10 && i < buf.Length; i++) if (buf[i].objectID == ObjectID.None) { hot = i; break; }
         if (hot < 0)
         {
+            int heldSlot = AIBody.HeldHotbarSlot(em, player);
             for (int i = 9; i >= 0; i--)
             {
+                if (i == heldSlot) continue;
                 ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
-                if (info == null || (info.objectType != ObjectType.MiningPick && info.objectType != ObjectType.MeleeWeapon)) { hot = i; break; }
+                if (info == null) { hot = i; break; }
+                var ot = info.objectType;
+                if (ot != ObjectType.MiningPick && ot != ObjectType.MeleeWeapon
+                    && ot != ObjectType.RangeWeapon && ot != ObjectType.Sledge
+                    && ot != ObjectType.DrillTool && ot != ObjectType.Shovel)
+                { hot = i; break; }
             }
         }
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[at];
         AIQuickStack.SwapSlots(em, player, buf, hot, at);
+        AICombatCommander.InvalidateDurabilityLock(player, hot);
+        AICombatCommander.InvalidateDurabilityLock(player, at);
         AIMaintenance.NoteSwap(hot, a, at, b);
         swap = $"moved {id} from bag slot {at} into hotbar slot {hot}";
         return hot;
@@ -1362,10 +1371,17 @@ public class EatSkill : AISkill
     public bool CombatOwned;
     public EatSkill(ObjectID id, int variation) { Name = "먹기"; _id = id; _variation = variation; Key = $"eat:{id}"; }
 
-    private static int Count(World server, Entity player, ObjectID id)
+    private static int Count(World server, Entity player, ObjectID id, int variation)
     {
-        AIBody.InventoryCounts(server, player).TryGetValue(id, out int c);
-        return c;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return 0;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int total = 0;
+        for (int i = 0; i < buf.Length; i++)
+        {
+            if (buf[i].objectID == id && buf[i].variation == variation) total += buf[i].amount;
+        }
+        return total;
     }
 
     public override bool Start(World server, Entity player, float now)
@@ -1373,7 +1389,7 @@ public class EatSkill : AISkill
         _slot = AIItems.ToHotbar(server, player, _id, _variation, out string swap);
         if (_slot < 0) { Status = SkillStatus.Failed; Reason = $"{_id}이(가) 가방에 없거나 손 칸에 놓을 수 없음"; return false; }
         if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
-        _countBefore = Count(server, player, _id);
+        _countBefore = Count(server, player, _id, _variation);
         var em = server.EntityManager;
         _hpBefore = em.GetComponentData<HealthCD>(player).health;
         _enemyNear = EnemyNear(server, player);
@@ -1406,7 +1422,7 @@ public class EatSkill : AISkill
             Facts.Add($"hp {_hpBefore}->{hp} 1s after eating{(near ? " (enemy near)" : "")}"); AIVitals.NoteAteHealth(_id, _hpBefore, hp, near, FoodHurts(server, _id, _variation), now);
             return Finish(SkillStatus.Done, $"{_id} 먹음 · 체력 {_hpBefore}→{hp}");
         }
-        if (Count(server, player, _id) < _countBefore) { _ateAt = now; AIVitals.NoteAte(_id, now); AIExperience.Ate(server, player, _id, _variation); return new BodyInput { slot = _slot }; }   // 먹은음식-기억: the memory event
+        if (Count(server, player, _id, _variation) < _countBefore) { _ateAt = now; AIVitals.NoteAte(_id, now); AIExperience.Ate(server, player, _id, _variation); return new BodyInput { slot = _slot }; }   // 먹은음식-기억: the memory event
         if (now - StartTime > 3f)
         {
             ObserveOnce("eat-unconfirmed", $"3초 동안 {_id} 소비를 확인하지 못함. 먹기 입력을 놓고 실제 수량을 확인하는 중");

@@ -1175,10 +1175,14 @@ public static partial class AIBody
         {
             int bag = bagCand.Slot;
             int hot = !hotWorking && hotPick ? s : HotbarRoom(em, player, buf, keep);
+            // If hotbar is full, replace the weaker pickaxe slot `s` directly with the stronger bag pickaxe.
+            if (hot < 0 && hotPick && s >= 0 && s < 10) hot = s;
             if (hot >= 0)
             {
                 var a = buf[hot]; var b = buf[bag];
                 AIQuickStack.SwapSlots(em, player, buf, hot, bag);
+                AICombatCommander.InvalidateDurabilityLock(player, hot);
+                AICombatCommander.InvalidateDurabilityLock(player, bag);
                 AIMaintenance.NoteSwap(hot, a, bag, b);
                 what = b.objectID.ToString();
                 swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot} (moved {(a.objectID == ObjectID.None ? "nothing" : a.objectID.ToString())} to slot {bag})";

@@ -216,7 +216,7 @@ internal static class AIEquipHelper
                     }
                 }
                 catch { }
-                if (maxDur > 0 && obj.amount <= maxDur)
+                if (maxDur > 0)
                 {
                     v.HasDurability = true;
                     v.MaxDurability = maxDur;
@@ -262,46 +262,100 @@ internal static class AIEquipHelper
             int srcSlot = 0;
             Entity srcEntity = Entity.Null;
 
-            // Find the exact server-side mouse inventory entity & slot index (matches PlayerGhost on server)
+            // Find the exact server-side mouse/cursor inventory entity & slot index (zero logging here — called from OnGUI).
             if (server != null && server.IsCreated)
             {
                 Entity host = AIBody.HostEntity(server);
-                if (host != Entity.Null)
+                var em = server.EntityManager;
+                if (host != Entity.Null && em.Exists(host) && em.HasBuffer<ContainedObjectsBuffer>(host))
                 {
-                    var em = server.EntityManager;
-                    if (em.Exists(host) && em.HasBuffer<InventoryBuffer>(host) && em.HasBuffer<ContainedObjectsBuffer>(host))
+                    var buf = em.GetBuffer<ContainedObjectsBuffer>(host, true);
+                    int matchSlot = -1;
+
+                    // 1. Primary: CraftingCD.outputSlotIndex (cursor slot per AICraft.CursorItem, e.g. slot 50)
+                    if (em.HasComponent<CraftingCD>(host))
+                    {
+                        int outIdx = em.GetComponentData<CraftingCD>(host).outputSlotIndex;
+                        if (outIdx >= 0 && outIdx < buf.Length && buf[outIdx].objectData.objectID == obj.objectID)
+                        {
+                            matchSlot = outIdx;
+                        }
+                    }
+
+                    // 2. Check InventoryBuffer entries of size == 1
+                    if (matchSlot < 0 && em.HasBuffer<InventoryBuffer>(host))
                     {
                         var invs = em.GetBuffer<InventoryBuffer>(host, true);
-                        var buf = em.GetBuffer<ContainedObjectsBuffer>(host, true);
-                        // Core Keeper stores the host's mouse inventory inside the host's ContainedObjectsBuffer
-                        // as the 1-slot InventoryBuffer entry matching the held item.
-                        int matchSlot = -1;
+                        int looseMouseMatch = -1;
                         for (int i = 0; i < invs.Length; i++)
                         {
                             var iv = invs[i];
-                            if (iv.size == 1 && iv.startIndex >= 0 && iv.startIndex < buf.Length
-                                && buf[iv.startIndex].objectData.objectID == obj.objectID)
+                            if (iv.size == 1 && iv.startIndex >= 0 && iv.startIndex < buf.Length)
                             {
-                                matchSlot = iv.startIndex;
-                                break;
+                                var od = buf[iv.startIndex].objectData;
+                                if (od.objectID == obj.objectID)
+                                {
+                                    if (od.variation == obj.variation && od.amount == obj.amount)
+                                    {
+                                        matchSlot = iv.startIndex;
+                                        break;
+                                    }
+                                    if (looseMouseMatch < 0) looseMouseMatch = iv.startIndex;
+                                }
                             }
                         }
-                        // Fallback: search the entire host ContainedObjectsBuffer beyond main bag
-                        if (matchSlot < 0)
+                        if (matchSlot < 0 && looseMouseMatch >= 0) matchSlot = looseMouseMatch;
+                    }
+
+                    // 3. Scan strictly outside main bag [mainEnd..buf.Length-1] (never touches X5MultiPet [27, 30))
+                    if (matchSlot < 0)
+                    {
+                        int mainEnd = SafeHostScanEnd(em, host, buf.Length);
+                        var eqSkip = BuildEquippedSkipSet(em, host);
+                        int looseOutMatch = -1;
+                        for (int i = buf.Length - 1; i >= mainEnd; i--)
                         {
-                            for (int i = buf.Length - 1; i >= 0; i--)
+                            if (eqSkip.Contains(i)) continue;
+                            var od = buf[i].objectData;
+                            if (od.objectID == obj.objectID)
                             {
-                                if (buf[i].objectData.objectID == obj.objectID && buf[i].objectData.variation == obj.variation)
+                                if (od.variation == obj.variation && od.amount == obj.amount)
                                 {
                                     matchSlot = i;
                                     break;
                                 }
+                                if (looseOutMatch < 0) looseOutMatch = i;
                             }
                         }
-                        if (matchSlot >= 0)
+                        if (matchSlot < 0 && looseOutMatch >= 0) matchSlot = looseOutMatch;
+                    }
+
+                    if (matchSlot >= 0)
+                    {
+                        srcEntity = host;
+                        srcSlot = matchSlot;
+                    }
+                    else
+                    {
+                        // 4. Fallback: separate 1-slot cursor inventory entity owned by host in ServerWorld
+                        int hostNetId = em.HasComponent<Unity.NetCode.GhostOwner>(host) ? em.GetComponentData<Unity.NetCode.GhostOwner>(host).NetworkId : -1;
+                        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ContainedObjectsBuffer>(), ComponentType.Exclude<PlayerGhost>(), ComponentType.Exclude<EnemyCD>()))
+                        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
                         {
-                            srcEntity = host;
-                            srcSlot = matchSlot;
+                            for (int i = 0; i < ents.Length; i++)
+                            {
+                                Entity e = ents[i];
+                                if (e == host || !em.Exists(e)) continue;
+                                if (AIPlayerSpikeMod.IsAiPlayer(e)) continue;
+                                if (hostNetId >= 0 && em.HasComponent<Unity.NetCode.GhostOwner>(e) && em.GetComponentData<Unity.NetCode.GhostOwner>(e).NetworkId != hostNetId) continue;
+                                var eb = em.GetBuffer<ContainedObjectsBuffer>(e, true);
+                                if (eb.Length == 1 && eb[0].objectData.objectID == obj.objectID)
+                                {
+                                    srcEntity = e;
+                                    srcSlot = 0;
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
@@ -318,6 +372,76 @@ internal static class AIEquipHelper
                 ItemDisplayName(obj.objectID));
         }
         catch { return default; }
+    }
+
+    private static HashSet<int> BuildEquippedSkipSet(EntityManager em, Entity host)
+    {
+        var skip = new HashSet<int>();
+        if (em.HasComponent<EquipmentCD>(host))
+        {
+            EquipmentCD eq = em.GetComponentData<EquipmentCD>(host);
+            if (em.HasBuffer<EquipmentPresetsBuffer>(host) && em.HasComponent<ActiveEquipmentPresetCD>(host))
+            {
+                var presets = em.GetBuffer<EquipmentPresetsBuffer>(host, true);
+                int active = em.GetComponentData<ActiveEquipmentPresetCD>(host).Value;
+                if (active >= 0 && active < presets.Length) eq = presets[active].equipment;
+            }
+            if (eq.helmSlotIndex >= 0) skip.Add(eq.helmSlotIndex);
+            if (eq.breastSlotIndex >= 0) skip.Add(eq.breastSlotIndex);
+            if (eq.pantsSlotIndex >= 0) skip.Add(eq.pantsSlotIndex);
+            if (eq.necklaceSlotIndex >= 0) skip.Add(eq.necklaceSlotIndex);
+            if (eq.ring1SlotIndex >= 0) skip.Add(eq.ring1SlotIndex);
+            if (eq.ring2SlotIndex >= 0) skip.Add(eq.ring2SlotIndex);
+            if (eq.offHandIndex >= 0) skip.Add(eq.offHandIndex);
+            if (eq.bagIndex >= 0) skip.Add(eq.bagIndex);
+            if (eq.lanternIndex >= 0) skip.Add(eq.lanternIndex);
+        }
+        if (em.HasBuffer<EquipmentPresetsBuffer>(host))
+        {
+            var presets = em.GetBuffer<EquipmentPresetsBuffer>(host, true);
+            for (int p = 0; p < presets.Length; p++)
+            {
+                var eq = presets[p].equipment;
+                if (eq.helmSlotIndex >= 0) skip.Add(eq.helmSlotIndex);
+                if (eq.breastSlotIndex >= 0) skip.Add(eq.breastSlotIndex);
+                if (eq.pantsSlotIndex >= 0) skip.Add(eq.pantsSlotIndex);
+                if (eq.necklaceSlotIndex >= 0) skip.Add(eq.necklaceSlotIndex);
+                if (eq.ring1SlotIndex >= 0) skip.Add(eq.ring1SlotIndex);
+                if (eq.ring2SlotIndex >= 0) skip.Add(eq.ring2SlotIndex);
+                if (eq.offHandIndex >= 0) skip.Add(eq.offHandIndex);
+                if (eq.bagIndex >= 0) skip.Add(eq.bagIndex);
+                if (eq.lanternIndex >= 0) skip.Add(eq.lanternIndex);
+            }
+        }
+        return skip;
+    }
+
+    private static void LogDragMiss(World server, DragState drag)
+    {
+        try
+        {
+            var extras = new List<string>();
+            if (server != null && server.IsCreated)
+            {
+                Entity host = AIBody.HostEntity(server);
+                var em = server.EntityManager;
+                if (host != Entity.Null && em.Exists(host) && em.HasBuffer<ContainedObjectsBuffer>(host))
+                {
+                    var buf = em.GetBuffer<ContainedObjectsBuffer>(host, true);
+                    int mainEnd = SafeHostScanEnd(em, host, buf.Length);
+                    int outIdx = em.HasComponent<CraftingCD>(host) ? em.GetComponentData<CraftingCD>(host).outputSlotIndex : -1;
+                    for (int i = mainEnd; i < buf.Length && extras.Count < 16; i++)
+                    {
+                        var od = buf[i].objectData;
+                        if (od.objectID != ObjectID.None) extras.Add($"{i}:{od.objectID}x{od.amount}");
+                    }
+                    AIPlayerSpikeMod.Log($"EQUIP-DND-MISS: held={drag.ItemId} v={drag.Variation} a={drag.Amount} outIdx={outIdx} mainEnd={mainEnd} bufLen={buf.Length} nonEmpty=[{string.Join(", ", extras)}]");
+                    return;
+                }
+            }
+            AIPlayerSpikeMod.Log($"EQUIP-DND-MISS: held={drag.ItemId} v={drag.Variation} a={drag.Amount} (host buffer unavailable)");
+        }
+        catch { }
     }
 
     private static int FindHostSlotByItem(World server, Entity host, ObjectID id, int variation)
@@ -395,6 +519,7 @@ internal static class AIEquipHelper
         status = "";
         if (!drag.IsHolding || drag.ItemId == ObjectID.None || drag.SourceEntity == Entity.Null || drag.SourceSlot < 0)
         {
+            if (drag.IsHolding) LogDragMiss(server, drag);
             status = "No draggable item detected.";
             return false;
         }
@@ -424,8 +549,10 @@ internal static class AIEquipHelper
             return false;
         }
 
-        // Companion's own empty bag slot first
-        int freeSlot = FindFreeSlot(em, companion, def.TargetSlot, skipHotbar: def.IsHand);
+        // Companion's own empty main bag slot (10+) first so armor/accessories don't clog hotbar (0..9).
+        // When unequipping a Bag, never place it inside its own bonus slots (>= 40).
+        int bagMax = def.RequiredType == ObjectType.Bag ? 40 : -1;
+        int freeSlot = FindFreeSlot(em, companion, def.TargetSlot, skipHotbar: true, maxSlot: bagMax);
         Entity destEnt = companion;
         if (freeSlot < 0)
         {
@@ -433,7 +560,7 @@ internal static class AIEquipHelper
             Entity host = AIBody.HostEntity(server);
             if (host != Entity.Null && host != companion && em.HasBuffer<ContainedObjectsBuffer>(host))
             {
-                freeSlot = FindFreeSlot(em, host, -1, skipHotbar: false);
+                freeSlot = FindFreeSlot(em, host, -1, skipHotbar: false, maxSlot: bagMax);
                 destEnt = host;
             }
         }
@@ -468,6 +595,7 @@ internal static class AIEquipHelper
         status = "";
         if (!drag.IsHolding || drag.ItemId == ObjectID.None || drag.SourceEntity == Entity.Null || drag.SourceSlot < 0)
         {
+            if (drag.IsHolding) LogDragMiss(server, drag);
             status = "No draggable item detected.";
             return false;
         }
@@ -507,11 +635,12 @@ internal static class AIEquipHelper
         return ok;
     }
 
-    private static int FindFreeSlot(EntityManager em, Entity ent, int excludeSlot, bool skipHotbar)
+    private static int FindFreeSlot(EntityManager em, Entity ent, int excludeSlot, bool skipHotbar, int maxSlot = -1)
     {
         var buf = em.GetBuffer<ContainedObjectsBuffer>(ent, true);
         int start = skipHotbar ? 10 : 0;
         int end = SafeHostScanEnd(em, ent, buf.Length);
+        if (maxSlot > 0 && maxSlot < end) end = maxSlot;
         for (int i = start; i < end; i++)
         {
             if (i == excludeSlot) continue;

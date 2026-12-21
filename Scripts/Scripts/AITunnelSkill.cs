@@ -182,6 +182,26 @@ public class TunnelSkill : AISkill
         _who = AIAgent.Cur?.Id ?? "";
         _originWorld = AIPlayerSpikeMod.WorldIdNow ?? "";
         var preClose = CloseWall;
+        // During autonomous navigation (!UserCommand), block base structures and (when carrying no mining tool)
+        // ALL solid walls (obj != ObjectID.None; keep ObjectID.None open for water/pit fill) right inside A* CloseWall.
+        if (!UserCommand)
+        {
+            bool noTool = !HasAnyMiningTool(server, player);
+            int2 tgt = _target;
+            bool tgtIsWall = _targetIsWall;
+            var baseClose = preClose;
+            preClose = (cp, co) =>
+            {
+                if (baseClose != null && baseClose(cp, co)) return true;
+                if (co != ObjectID.None && !(tgtIsWall && math.all(cp == tgt)))
+                {
+                    if (IsBaseStructureId(co)) return true;
+                    if (noTool) return true;
+                }
+                return false;
+            };
+            CloseWall = preClose;
+        }
         _preClose = preClose;
         _initAllowEdge = _allowEdge;
         _initEdgeOk = EdgeOk;
@@ -455,7 +475,7 @@ public class TunnelSkill : AISkill
             || n.IndexOf("Rug", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("Painting", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("WallWood", StringComparison.OrdinalIgnoreCase) >= 0
-            || n.IndexOf("WallStone", StringComparison.OrdinalIgnoreCase) >= 0
+            || n.IndexOf("WallStoneBrick", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("WallPainted", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("WallBrick", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("WallGlass", StringComparison.OrdinalIgnoreCase) >= 0
@@ -465,10 +485,27 @@ public class TunnelSkill : AISkill
             || n.IndexOf("WallScarlet", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("WallOctarine", StringComparison.OrdinalIgnoreCase) >= 0
             || n.IndexOf("WallGalaxite", StringComparison.OrdinalIgnoreCase) >= 0
-            || n.IndexOf("WallSolarite", StringComparison.OrdinalIgnoreCase) >= 0
-            || n.IndexOf("WallCity", StringComparison.OrdinalIgnoreCase) >= 0)
+            || n.IndexOf("WallSolarite", StringComparison.OrdinalIgnoreCase) >= 0)
             return true;
         return false;
+    }
+
+    private static bool IsSoftWall(ObjectID obj)
+    {
+        if (obj == ObjectID.WallDirtBlock || obj == ObjectID.WallTurfBlock
+            || obj == ObjectID.WallSandBlock || obj == ObjectID.WallClayBlock)
+            return true;
+        string n = obj.ToString();
+        return n.IndexOf("WallMeadow", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    // Per-walk blacklist of walls refused by base-structure / pet / bare-hand checks so re-planning routes around them.
+    private readonly HashSet<int2> _refusedWalls = new HashSet<int2>();
+    private void RefuseWall(int2 p)
+    {
+        _refusedWalls.Add(p);
+        var prev = CloseWall;
+        CloseWall = (cp, co) => _refusedWalls.Contains(cp) || (prev != null && prev(cp, co));
     }
 
     private static bool IsBlockedByPetOrPlayer(World server, Entity player, int2 wallPos)
@@ -476,9 +513,6 @@ public class TunnelSkill : AISkill
         if (server == null || !server.IsCreated) return false;
         var em = server.EntityManager;
         float2 target = new float2(wallPos.x, wallPos.y);
-        float2 me = (player != Entity.Null && em.Exists(player) && em.HasComponent<Unity.Transforms.LocalTransform>(player))
-            ? em.GetComponentData<Unity.Transforms.LocalTransform>(player).Position.xz
-            : target;
         try
         {
             using (var pq = em.CreateEntityQuery(ComponentType.ReadOnly<PetCD>(), ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
@@ -486,8 +520,12 @@ public class TunnelSkill : AISkill
             {
                 for (int i = 0; i < pets.Length; i++)
                 {
-                    float2 pp = em.GetComponentData<Unity.Transforms.LocalTransform>(pets[i]).Position.xz;
-                    if (math.distance(pp, target) <= 1.25f || math.distance(pp, me) <= 0.9f)
+                    var pe = pets[i];
+                    // Ignore pets owned by this AI itself so trailing pets never block forward digging.
+                    if (em.HasComponent<OwnerReferenceCD>(pe) && em.GetComponentData<OwnerReferenceCD>(pe).owner == player)
+                        continue;
+                    float2 pp = em.GetComponentData<Unity.Transforms.LocalTransform>(pe).Position.xz;
+                    if (math.distance(pp, target) <= 1.25f)
                         return true;
                 }
             }
@@ -507,7 +545,7 @@ public class TunnelSkill : AISkill
         return false;
     }
 
-    private static bool HasAnyMiningTool(World server, Entity player)
+    internal static bool HasAnyMiningTool(World server, Entity player)
     {
         if (server == null || !server.IsCreated || player == Entity.Null) return false;
         var em = server.EntityManager;
@@ -888,16 +926,18 @@ public class TunnelSkill : AISkill
                     {
                         string stopMsg = $"protected base structure at ({w.p.x},{w.p.y}) ({w.obj}); refusing to dig";
                         AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stopMsg}");
+                        RefuseWall(w.p);
                         AIBrain.ForgetPlan(_target);
                         Finish(SkillStatus.Failed, SummaryFact(server, player, stopMsg, "protected base structure; refusing to dig"));
                         return false;
                     }
-                    if (!brk && (w.obj == ObjectID.WallDirtBlock || w.obj == ObjectID.WallTurfBlock))
+                    if (!brk && IsSoftWall(w.obj))
                     {
                         if (IsBlockedByPetOrPlayer(server, player, w.p))
                         {
                             string stopMsg = $"blocked by pet/player near ({w.p.x},{w.p.y}); skipping dig of {w.obj}";
                             AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stopMsg}");
+                            RefuseWall(w.p);
                             AIBrain.ForgetPlan(_target);
                             Finish(SkillStatus.Failed, SummaryFact(server, player, stopMsg, "blocked by entity; skipping dig"));
                             return false;
@@ -906,6 +946,7 @@ public class TunnelSkill : AISkill
                         {
                             string stopMsg = $"no mining tool for {w.obj} at ({w.p.x},{w.p.y}); skipping bare-hand dig";
                             AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stopMsg}");
+                            RefuseWall(w.p);
                             AIBrain.ForgetPlan(_target);
                             Finish(SkillStatus.Failed, SummaryFact(server, player, stopMsg, "no mining tool; skipping bare-hand dig"));
                             return false;

@@ -30,6 +30,9 @@ public static class AICombatCommander
         // Anti-decay durability lock (never repairs on equip — only prevents durability from dropping)
         public readonly Dictionary<int, (ObjectID id, int variation, int lockedAmount)> LockedDurability
             = new Dictionary<int, (ObjectID, int, int)>();
+        // Pending invalidations for async UI swaps: prevents re-locking the old item before the server executes the swap.
+        public readonly Dictionary<int, (ObjectID id, int variation, int amount, float expiresAt)> PendingInvalidate
+            = new Dictionary<int, (ObjectID, int, int, float)>();
         private readonly List<int> _protectedSlots = new List<int>(20);
         public List<int> ProtectedSlots => _protectedSlots;
 
@@ -47,6 +50,19 @@ public static class AICombatCommander
         public float NextMineCheckAt;
         public bool MineAssistActive;
         public int2 MineAssistTarget;
+        public float2 LastHostPosForMine;
+        public float HostMoveSpeedForMine;
+        public float LastHostSampleAt;
+        public readonly Dictionary<int2, float> FailedMineCooldowns = new Dictionary<int2, float>();
+        public readonly Dictionary<int, (ObjectID id, float lastLogAt)> LastRestoreLog = new Dictionary<int, (ObjectID, float)>();
+
+        // Auto-Forage Assist — per companion (default OFF)
+        public bool ForageAssist;
+        public float NextForageCheckAt;
+        public bool ForageAssistActive;
+        public Entity ForageTargetEntity;
+        public int2 ForageTargetTile;
+        public readonly Dictionary<Entity, float> FailedForageCooldowns = new Dictionary<Entity, float>();
     }
 
     private static readonly Dictionary<string, State> States = new Dictionary<string, State>();
@@ -107,6 +123,18 @@ public static class AICombatCommander
     }
     public static string MiningAssistText(AIAgent a = null) => IsMiningAssist(a) ? "ON" : "OFF";
 
+    public static bool IsForageAssist(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).ForageAssist;
+    public static void SetForageAssist(bool on, AIAgent a = null)
+    {
+        var ag = a ?? AIAgent.Cur;
+        var s = StateOf(ag);
+        s.ForageAssist = on;
+        s.NextForageCheckAt = 0f;
+        if (!on) s.ForageAssistActive = false;
+        AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: forage assist {(on ? "ON" : "OFF")} for {ag?.Name}");
+    }
+    public static string ForageAssistText(AIAgent a = null) => IsForageAssist(a) ? "ON" : "OFF";
+
     public static void Reset()
     {
         var s = StateOf(AIAgent.Cur);
@@ -121,7 +149,15 @@ public static class AICombatCommander
         s.MiningAssist = false;
         s.NextMineCheckAt = 0f;
         s.MineAssistActive = false;
+        s.ForageAssist = false;
+        s.NextForageCheckAt = 0f;
+        s.ForageAssistActive = false;
+        s.ForageTargetEntity = Entity.Null;
         s.LockedDurability.Clear();
+        s.PendingInvalidate.Clear();
+        s.FailedMineCooldowns.Clear();
+        s.FailedForageCooldowns.Clear();
+        s.LastRestoreLog.Clear();
     }
 
     public static void SetCombatAssist(World server, Entity player)
@@ -141,6 +177,16 @@ public static class AICombatCommander
         s.NextCheckAt = 0f;
         s.HasHomeAnchor = false;
         s.WanderUntil = 0f;
+        s.MineAssistActive = false;
+        s.ForageAssistActive = false;
+        var curIdle = AIBody.PeekCurrent();
+        if (curIdle is MineSkill || curIdle is BreakSkill)
+        {
+            var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null;
+            Entity p = AIPlayerSpikeMod.ServerPlayerOf(AIAgent.Cur);
+            if (server != null && server.IsCreated && p != Entity.Null)
+                AIBody.Stop(server, p, UnityEngine.Time.realtimeSinceStartup, "/ai stop (assist cancelled)", hard: true);
+        }
         AIGoals.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host });
     }
 
@@ -206,7 +252,7 @@ public static class AICombatCommander
             }
         }
 
-        // Stance-aware Mining Assist (v1.1): yields immediately to CombatAssist when enemies are nearby.
+        // Stance-aware Mining Assist (v1.1): yields immediately to CombatAssist and EatSkill.
         if (s.MiningAssist && escortHost != Entity.Null && escortHost != player)
         {
             if (TryTickMiningAssist(server, player, escortHost, now, s))
@@ -215,6 +261,21 @@ public static class AICombatCommander
         else if (s.MineAssistActive)
         {
             s.MineAssistActive = false;
+            if (AIBody.PeekCurrent() is MineSkill)
+                AIBody.Stop(server, player, now, "mining assist disabled", hard: true);
+        }
+
+        // Auto-Forage Assist: lower priority than Escort, Teleport, Combat, EatSkill, and MiningAssist.
+        if (s.ForageAssist && escortHost != Entity.Null && escortHost != player)
+        {
+            if (TryTickForageAssist(server, player, escortHost, now, s))
+                return;
+        }
+        else if (s.ForageAssistActive)
+        {
+            s.ForageAssistActive = false;
+            if (AIBody.PeekCurrent() is BreakSkill)
+                AIBody.Stop(server, player, now, "forage assist disabled", hard: true);
         }
 
         if (now < s.NextCheckAt) return;
@@ -352,6 +413,16 @@ public static class AICombatCommander
                 continue;
             }
 
+            // If this slot was recently invalidated by an async UI swap, wait until the slot contents actually
+            // change (or timeout) before establishing a new durability floor — prevents locking the old item's value.
+            if (s.PendingInvalidate.TryGetValue(slot, out var pend))
+            {
+                bool unchanged = pend.id == od.objectID && pend.variation == od.variation && pend.amount == od.amount;
+                if (unchanged && UnityEngine.Time.realtimeSinceStartup < pend.expiresAt)
+                    continue;
+                s.PendingInvalidate.Remove(slot);
+            }
+
             if (!s.LockedDurability.TryGetValue(slot, out var prev)
                 || prev.id != od.objectID
                 || prev.variation != od.variation
@@ -364,9 +435,16 @@ public static class AICombatCommander
             else if (od.amount < prev.lockedAmount)
             {
                 // Durability decayed while equipped/used by the AI -> restore back to locked value
+                int dropped = od.amount;
                 od.amount = prev.lockedAmount;
                 entry.objectData = od;
                 buf[slot] = entry;
+                float logNow = UnityEngine.Time.realtimeSinceStartup;
+                if (!s.LastRestoreLog.TryGetValue(slot, out var lr) || lr.id != od.objectID || logNow - lr.lastLogAt >= 60f)
+                {
+                    s.LastRestoreLog[slot] = (od.objectID, logNow);
+                    AIPlayerSpikeMod.Log($"DURABILITY-LOCK restore {AIAgent.Cur?.Name} slot={slot} id={od.objectID} {dropped}->{prev.lockedAmount} pending=0");
+                }
             }
         }
     }
@@ -380,11 +458,36 @@ public static class AICombatCommander
         {
             if (AIPlayerSpikeMod.ServerPlayerOf(a) == companion)
             {
-                StateOf(a).LockedDurability.Remove(slot);
+                RecordInvalidate(StateOf(a), companion, slot);
                 return;
             }
         }
-        if (AIAgent.Cur != null) StateOf(AIAgent.Cur).LockedDurability.Remove(slot);
+        if (AIAgent.Cur != null) RecordInvalidate(StateOf(AIAgent.Cur), companion, slot);
+    }
+
+    private static void RecordInvalidate(State s, Entity companion, int slot)
+    {
+        s.LockedDurability.Remove(slot);
+        try
+        {
+            var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null;
+            if (server != null && server.IsCreated)
+            {
+                var em = server.EntityManager;
+                if (em.Exists(companion) && em.HasBuffer<ContainedObjectsBuffer>(companion))
+                {
+                    var buf = em.GetBuffer<ContainedObjectsBuffer>(companion, true);
+                    if (slot < buf.Length)
+                    {
+                        var od = buf[slot].objectData;
+                        s.PendingInvalidate[slot] = (od.objectID, od.variation, od.amount, UnityEngine.Time.realtimeSinceStartup + 2.5f);
+                        return;
+                    }
+                }
+            }
+        }
+        catch { }
+        s.PendingInvalidate.Remove(slot);
     }
 
     private static void AddSlotUnique(List<int> list, int slot, int bufLen)
@@ -419,8 +522,14 @@ public static class AICombatCommander
             s.Escorting = true;
             s.EscortKind = rideKind;
             s.WanderUntil = 0f;
+            s.MineAssistActive = false;
             AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: escort start {meAgent?.Name} ({rideKind})");
         }
+
+        // Stop any running walk/mine/combat skill before overriding position so physics/skills don't fight escort.
+        var curSk = AIBody.PeekCurrent();
+        if (curSk != null && curSk.Status == SkillStatus.Running)
+            AIBody.Stop(server, player, now, "vehicle escort active", hard: true);
 
         var hostTr = em.GetComponentData<LocalTransform>(host);
         var myTr = em.GetComponentData<LocalTransform>(player);
@@ -439,10 +548,7 @@ public static class AICombatCommander
             if (safeTile.x != desiredTile.x || safeTile.y != desiredTile.y)
                 targetPos = new float3(safeTile.x, hostTr.Position.y, safeTile.y);
         }
-        else
-        {
-            targetPos = hostTr.Position;
-        }
+        // In deep water / no walkable tile nearby, keep the offset position (desiredPos) instead of collapsing directly onto the boat.
 
         float dist = math.distance(myTr.Position.xz, targetPos.xz);
         // Smooth follow near the vehicle; snap immediately if far away (e.g., high-speed minecart/portal)
@@ -473,6 +579,10 @@ public static class AICombatCommander
         s.EscortKind = "";
         s.HasHomeAnchor = false;
         s.WanderUntil = 0f;
+        s.MineAssistActive = false;
+        var escSk = AIBody.PeekCurrent();
+        if (escSk != null && escSk.Status == SkillStatus.Running)
+            AIBody.Stop(server, player, now, "escort ended", hard: true);
 
         var em = server.EntityManager;
         Entity host = AIBody.HostEntity(server);
@@ -511,6 +621,10 @@ public static class AICombatCommander
     {
         if (server == null || !server.IsCreated || player == Entity.Null) return;
         if (StateOf(AIAgent.Cur).Escorting) return;
+        // Do not fight an active MineSkill or Forage BreakSkill with anti-overlap/formation/wander vectors.
+        var curSpread = AIBody.PeekCurrent();
+        if (curSpread is MineSkill activeMine && activeMine.Status == SkillStatus.Running) return;
+        if (StateOf(AIAgent.Cur).ForageAssistActive && curSpread is BreakSkill activeBreak && activeBreak.Status == SkillStatus.Running) return;
         if (math.lengthsq(ci.movementDirection) > 0.01f) return;
         if (ci.IsButtonStateSet(CommandInputButtonStateNames.Interact_HeldDown)
             || ci.IsButtonStateSet(CommandInputButtonStateNames.SecondInteract_HeldDown))
@@ -670,6 +784,47 @@ public static class AICombatCommander
     //  - Host detection: activates when the host is holding a mining tool (MiningPick / Sledge / DrillTool / Shovel).
     //  - Target priority: natural ore/wall directly in front of the host first, then closest natural ore/wall within 7 tiles.
     //  - Strict safe filter: refuses all player base structures via TunnelSkill.IsBaseStructureId and protected edge walls.
+    // True while this agent's Mining Assist or Forage Assist owns a live running skill (Follow/Wait should yield).
+    internal static bool IsAssistOwningSkill(AIAgent a = null)
+    {
+        var ag = a ?? AIAgent.Cur;
+        if (ag == null) return false;
+        var s = StateOf(ag);
+        bool ownsMine = s.MiningAssist && s.MineAssistActive;
+        bool ownsForage = s.ForageAssist && s.ForageAssistActive;
+        if (!ownsMine && !ownsForage) return false;
+        using (AIAgent.Enter(ag))
+        {
+            var cur = AIBody.PeekCurrent();
+            if (cur == null || cur.Status != SkillStatus.Running) return false;
+            return (ownsMine && cur is MineSkill) || (ownsForage && cur is BreakSkill);
+        }
+    }
+
+    internal static bool IsMiningAssistOwningSkill(AIAgent a = null) => IsAssistOwningSkill(a);
+
+    // Collects live reserved target & stand tiles from OTHER online companions currently running Mining Assist.
+    // Zero ghost reservations: requires IsJoined && MineAssistActive && current skill is a Running MineSkill.
+    private static void CollectLiveReservations(AIAgent meAgent, HashSet<int2> reservedTargets, HashSet<int2> reservedStands)
+    {
+        reservedTargets.Clear();
+        reservedStands.Clear();
+        foreach (var other in AIAgent.All)
+        {
+            if (other == meAgent || !AIPlayerSpikeMod.IsJoined(other)) continue;
+            var os = StateOf(other);
+            if (!os.MineAssistActive) continue;
+            using (AIAgent.Enter(other))
+            {
+                if (AIBody.PeekCurrent() is MineSkill ms && ms.Status == SkillStatus.Running)
+                {
+                    reservedTargets.Add(ms.TargetTile);
+                    reservedStands.Add(ms.StandTile);
+                }
+            }
+        }
+    }
+
     private static bool TryTickMiningAssist(World server, Entity player, Entity host, float now, State s)
     {
         if (server == null || !server.IsCreated || player == Entity.Null || host == Entity.Null) return false;
@@ -677,16 +832,45 @@ public static class AICombatCommander
         if (!em.Exists(player) || !em.Exists(host) || !em.HasComponent<LocalTransform>(player) || !em.HasComponent<LocalTransform>(host))
             return false;
 
+        var meAgent = AIAgent.Cur;
+        int myIdx = meAgent != null ? meAgent.Index : 0;
         float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
         float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
+        float hostDist = math.distance(mePos, hostPos);
+
+        // Track host movement speed so we don't detour to mine while the host is sprinting past walls.
+        if (s.LastHostSampleAt > 0f)
+        {
+            float dt = now - s.LastHostSampleAt;
+            if (dt > 0.05f)
+            {
+                float inst = math.distance(hostPos, s.LastHostPosForMine) / dt;
+                s.HostMoveSpeedForMine = math.lerp(s.HostMoveSpeedForMine, inst, 0.45f);
+                s.LastHostPosForMine = hostPos;
+                s.LastHostSampleAt = now;
+            }
+        }
+        else
+        {
+            s.LastHostPosForMine = hostPos;
+            s.LastHostSampleAt = now;
+            s.HostMoveSpeedForMine = 0f;
+        }
 
         // 1. Combat priority: if any live enemy is nearby, immediately cancel Mining Assist and resume CombatAssist.
-        if (HasNearbyEnemy(em, mePos, hostPos, 10f))
+        if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
         {
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
-            {
                 AIBody.Stop(server, player, now, "mining assist paused: enemy nearby", hard: true);
-            }
+            s.MineAssistActive = false;
+            return false;
+        }
+
+        // 1b. Leash distance: if host moved > 8.5 tiles away, immediately cancel mining so AI catches up.
+        if (hostDist > 8.5f)
+        {
+            if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
+                AIBody.Stop(server, player, now, "mining assist paused: host moved away (leash)", hard: true);
             s.MineAssistActive = false;
             return false;
         }
@@ -695,63 +879,109 @@ public static class AICombatCommander
         if (now < s.NextMineCheckAt) return s.MineAssistActive;
         s.NextMineCheckAt = now + 0.8f;
 
-        // 2. If already mining a valid tile, keep going
-        var curSkill = AIBody.PeekCurrent();
-        if (s.MineAssistActive && curSkill is MineSkill && curSkill.Status == SkillStatus.Running)
-            return true;
+        // Best mining power across hotbar AND bag (not just currently held item)
+        int plannedDmg = AITunnel.PlannedDamage(server, player, out _, out string dmgNote);
+        bool unknownBonus = !string.IsNullOrEmpty(dmgNote) && dmgNote.Contains("보너스 모름");
+        var placedWall = AIWayLayer.PlacedWallCloser(server, player);
 
-        // 3. Detect if host is holding a mining tool
+        // 2. If already mining a valid tile, keep going; if it ended/cleared (AIBody.EndSkill sets Current=null)
+        // while the wall is still standing, blacklist that tile for 15s.
+        var curSkill = AIBody.PeekCurrent();
+        // Let an in-progress Forage BreakSkill finish (~0.8-1.5s) instead of cancelling it with MineSkill.
+        if (s.ForageAssistActive && curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
+            return false;
+        if (s.MineAssistActive)
+        {
+            if (curSkill is MineSkill && curSkill.Status == SkillStatus.Running)
+                return true;
+            if (IsNaturalMineableWall(server, new AITileReader(server), s.MineAssistTarget, placedWall, out _, out _))
+                s.FailedMineCooldowns[s.MineAssistTarget] = now + 15f;
+            s.MineAssistActive = false;
+        }
+
+        // Don't pull AI away to mine behind the host when catching up (> 6 tiles).
+        if (hostDist > 6.0f) return false;
+
+        // 2b. AI must carry an unbroken mining tool of its own — NEVER spawn bare-hand MineSkill!
+        if (!TunnelSkill.HasAnyMiningTool(server, player))
+            return false;
+
+        // Prune expired failed-tile cooldowns
+        if (s.FailedMineCooldowns.Count > 0)
+        {
+            var expired = new List<int2>();
+            foreach (var kv in s.FailedMineCooldowns)
+                if (now >= kv.Value) expired.Add(kv.Key);
+            for (int i = 0; i < expired.Count; i++) s.FailedMineCooldowns.Remove(expired[i]);
+        }
+
+        // 3. Smart trigger: host must hold a mining tool AND not be sprinting fast (> 4.2 tiles/s)
+        // unless directly facing a mineable wall within 2 tiles.
         if (!IsHoldingMiningTool(em, host))
         {
             s.MineAssistActive = false;
             return false;
         }
 
-        // 4. Find best natural ore/wall target: host's facing tile first, then closest within 7 tiles (ore preferred)
-        int2 hostTile = new int2((int)math.round(hostPos.x), (int)math.round(hostPos.y));
-        bool found = false;
-        int2 bestTile = hostTile;
-        bool bestIsOre = false;
-        int bestScore = int.MaxValue;
-
         var tr = new AITileReader(server);
+        int2 hostTile = new int2((int)math.round(hostPos.x), (int)math.round(hostPos.y));
+        bool hostFacingWall = false;
         if (em.HasComponent<LocalTransform>(host))
         {
-            float3 fwd = math.forward(em.GetComponentData<LocalTransform>(host).Rotation);
-            int2 dir = new int2((int)math.round(fwd.x), (int)math.round(fwd.z));
-            if (dir.x != 0 || dir.y != 0)
+            float3 fwd0 = math.forward(em.GetComponentData<LocalTransform>(host).Rotation);
+            int2 dir0 = new int2((int)math.round(fwd0.x), (int)math.round(fwd0.z));
+            if (dir0.x != 0 || dir0.y != 0)
             {
                 for (int step = 1; step <= 2; step++)
                 {
-                    int2 p = hostTile + dir * step;
-                    if (IsNaturalMineableWall(tr, p, out bool isOre))
-                    {
-                        bestTile = p; bestIsOre = isOre; found = true;
-                        break;
-                    }
+                    if (IsNaturalMineableWall(server, tr, hostTile + dir0 * step, placedWall, out _, out int fRed)
+                        && (plannedDmg > fRed || unknownBonus))
+                    { hostFacingWall = true; break; }
                 }
             }
         }
+        if (s.HostMoveSpeedForMine > 4.2f && !hostFacingWall)
+            return false;
 
-        if (!found)
+        // Live team reservation check (zero ghost locks)
+        var reservedTargets = new HashSet<int2>();
+        var reservedStands = new HashSet<int2>();
+        CollectLiveReservations(meAgent, reservedTargets, reservedStands);
+
+        // 4. Sector-weighted target selection using FormationOffsets so the 4 companions split up naturally
+        float2 mySector = FormationOffsets[myIdx % FormationOffsets.Length];
+        float2 mySectorDir = math.normalizesafe(mySector, new float2(1f, 0f));
+
+        bool found = false;
+        int2 bestTile = hostTile;
+        bool bestIsOre = false;
+        float bestScore = float.MaxValue;
+
+        const int radius = 7;
+        for (int dx = -radius; dx <= radius; dx++)
         {
-            const int radius = 7;
-            for (int dx = -radius; dx <= radius; dx++)
+            for (int dy = -radius; dy <= radius; dy++)
             {
-                for (int dy = -radius; dy <= radius; dy++)
+                int d2 = dx * dx + dy * dy;
+                if (d2 > radius * radius || d2 == 0) continue;
+                int2 p = new int2(hostTile.x + dx, hostTile.y + dy);
+                if (s.FailedMineCooldowns.ContainsKey(p)) continue;
+                if (reservedTargets.Contains(p)) continue;
+                if (!IsNaturalMineableWall(server, tr, p, placedWall, out bool isOre, out int wallRed)) continue;
+                if (plannedDmg <= wallRed && !unknownBonus) continue;
+                if (!HasUnreservedWalkableStand(tr, p, reservedStands)) continue;
+
+                float2 relFromHost = new float2(dx, dy);
+                float distFromMe = math.distance(mePos, new float2(p.x, p.y));
+                float align = math.dot(math.normalizesafe(relFromHost, float2.zero), mySectorDir); // -1..+1
+                // Prefer: natural ore nodes, closer to this AI, and aligned with this AI's formation sector.
+                float score = (isOre ? 0f : 18f) + distFromMe * 1.4f + (1f - align) * 4.5f;
+                if (score < bestScore)
                 {
-                    int d2 = dx * dx + dy * dy;
-                    if (d2 > radius * radius || d2 == 0) continue;
-                    int2 p = new int2(hostTile.x + dx, hostTile.y + dy);
-                    if (!IsNaturalMineableWall(tr, p, out bool isOre)) continue;
-                    int score = isOre ? d2 : d2 + 25; // prefer natural ore nodes over plain rock walls
-                    if (score < bestScore)
-                    {
-                        bestScore = score;
-                        bestTile = p;
-                        bestIsOre = isOre;
-                        found = true;
-                    }
+                    bestScore = score;
+                    bestTile = p;
+                    bestIsOre = isOre;
+                    found = true;
                 }
             }
         }
@@ -762,19 +992,43 @@ public static class AICombatCommander
             return false;
         }
 
-        // Only take over if not actively running a higher-priority combat skill
-        if (curSkill is CombatScriptSkill && curSkill.Status == SkillStatus.Running)
+        // Only take over if not actively running CombatScriptSkill or EatSkill (never interrupt chewing food!)
+        if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
             return false;
 
         s.MineAssistActive = true;
         s.MineAssistTarget = bestTile;
-        int heldBefore = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
-        if (heldBefore >= 0) InvalidateDurabilityLock(player, heldBefore);
-        AIBody.StartSkill(server, player, new MineSkill(bestTile, bestIsOre), now);
+        // Enable NoPickupWait so companions chain-mine continuously instead of standing 3s per block.
+        AIBody.StartSkill(server, player, new MineSkill(bestTile, bestIsOre) { NoPickupWait = true }, now);
+        var started = AIBody.PeekCurrent();
+        if (started == null || started.Status == SkillStatus.Failed)
+        {
+            s.FailedMineCooldowns[bestTile] = now + 15f;
+            s.MineAssistActive = false;
+            return false;
+        }
         return true;
     }
 
-    private static bool HasNearbyEnemy(EntityManager em, float2 mePos, float2 hostPos, float range)
+    private static bool HasUnreservedWalkableStand(AITileReader tr, int2 p, HashSet<int2> reservedStands)
+    {
+        int2[] dirs = { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            int2 adjPos = p + dirs[i];
+            if (reservedStands.Contains(adjPos)) continue;
+            try
+            {
+                tr.Read(adjPos, out var adj);
+                if (!adj.HasWall && !adj.HasFence && !adj.HasWater && !adj.HasRoot)
+                    return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    private static bool HasNearbyEnemy(EntityManager em, Entity player, float2 mePos, float2 hostPos, float range)
     {
         float r2 = range * range;
         using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
@@ -783,8 +1037,9 @@ public static class AICombatCommander
             for (int i = 0; i < ents.Length; i++)
             {
                 var e = ents[i];
-                if (!em.Exists(e)) continue;
+                if (!em.Exists(e) || em.HasComponent<Disabled>(e)) continue;
                 if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+                if (!AIEnemyFilter.IsHostileEnemy(em, e, player)) continue;
                 float2 p = em.GetComponentData<LocalTransform>(e).Position.xz;
                 if (math.distancesq(p, mePos) <= r2 || math.distancesq(p, hostPos) <= r2)
                     return true;
@@ -807,18 +1062,256 @@ public static class AICombatCommander
         return ot == ObjectType.MiningPick || ot == ObjectType.Sledge || ot == ObjectType.DrillTool || ot == ObjectType.Shovel;
     }
 
-    private static bool IsNaturalMineableWall(AITileReader tr, int2 p, out bool isOre)
+    private static bool HasWalkableAdjacentTile(AITileReader tr, int2 p)
+    {
+        int2[] dirs = { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            try
+            {
+                tr.Read(p + dirs[i], out var adj);
+                if (!adj.HasWall && !adj.HasFence && !adj.HasWater && !adj.HasRoot)
+                    return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    // ---- Auto-Forage Assist (wild ripe plants & ground food ONLY; 4-layer farm/base/rare safety filter) ----
+    private static void CollectLiveForageReservations(AIAgent meAgent, HashSet<Entity> reservedEnts, HashSet<int2> reservedTiles)
+    {
+        reservedEnts.Clear();
+        reservedTiles.Clear();
+        foreach (var other in AIAgent.All)
+        {
+            if (other == meAgent || !AIPlayerSpikeMod.IsJoined(other)) continue;
+            var os = StateOf(other);
+            if (!os.ForageAssistActive) continue;
+            using (AIAgent.Enter(other))
+            {
+                if (AIBody.PeekCurrent() is BreakSkill bs && bs.Status == SkillStatus.Running)
+                {
+                    reservedEnts.Add(bs.TargetEntity);
+                    reservedTiles.Add(os.ForageTargetTile);
+                }
+            }
+        }
+    }
+
+    private static bool TryTickForageAssist(World server, Entity player, Entity host, float now, State s)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null || host == Entity.Null) return false;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.Exists(host) || !em.HasComponent<LocalTransform>(player) || !em.HasComponent<LocalTransform>(host))
+            return false;
+
+        var meAgent = AIAgent.Cur;
+        int myIdx = meAgent != null ? meAgent.Index : 0;
+        float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
+        float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
+        float hostDist = math.distance(mePos, hostPos);
+
+        // Track host speed (same lightweight estimator as Mining Assist)
+        if (s.LastHostSampleAt > 0f)
+        {
+            float dt = now - s.LastHostSampleAt;
+            if (dt > 0.05f)
+            {
+                float inst = math.distance(hostPos, s.LastHostPosForMine) / dt;
+                s.HostMoveSpeedForMine = math.lerp(s.HostMoveSpeedForMine, inst, 0.45f);
+                s.LastHostPosForMine = hostPos;
+                s.LastHostSampleAt = now;
+            }
+        }
+        else
+        {
+            s.LastHostPosForMine = hostPos;
+            s.LastHostSampleAt = now;
+            s.HostMoveSpeedForMine = 0f;
+        }
+
+        // Priority 1: Combat — immediately cancel foraging if a live hostile enemy is within 10 tiles.
+        if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
+        {
+            if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
+                AIBody.Stop(server, player, now, "forage assist paused: enemy nearby", hard: true);
+            s.ForageAssistActive = false;
+            return false;
+        }
+
+        // Priority 2: Leash distance — cancel foraging if host moved > 8.5 tiles away.
+        if (hostDist > 8.5f)
+        {
+            if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
+                AIBody.Stop(server, player, now, "forage assist paused: host moved away (leash)", hard: true);
+            s.ForageAssistActive = false;
+            return false;
+        }
+
+        // Never interrupt CombatScriptSkill or EatSkill!
+        var curSkill = AIBody.PeekCurrent();
+        if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
+            return false;
+
+        // Throttle scanning
+        if (now < s.NextForageCheckAt) return s.ForageAssistActive;
+        s.NextForageCheckAt = now + 0.9f;
+
+        if (s.ForageAssistActive)
+        {
+            if (curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
+                return true;
+            // AIBody.EndSkill clears Current=null on failure: if the target entity is still alive, blacklist it for 15s.
+            if (IsForageEntityAlive(em, s.ForageTargetEntity))
+                s.FailedForageCooldowns[s.ForageTargetEntity] = now + 15f;
+            s.ForageAssistActive = false;
+        }
+
+        // Don't pull AI back when catching up (> 6 tiles) or when host is sprinting past (> 4.5 tiles/s)
+        if (hostDist > 6.0f || s.HostMoveSpeedForMine > 4.5f)
+            return false;
+
+        // Prune expired failed-entity cooldowns
+        if (s.FailedForageCooldowns.Count > 0)
+        {
+            var expired = new List<Entity>();
+            foreach (var kv in s.FailedForageCooldowns)
+                if (now >= kv.Value || !em.Exists(kv.Key)) expired.Add(kv.Key);
+            for (int i = 0; i < expired.Count; i++) s.FailedForageCooldowns.Remove(expired[i]);
+        }
+
+        var reservedEnts = new HashSet<Entity>();
+        var reservedTiles = new HashSet<int2>();
+        CollectLiveForageReservations(meAgent, reservedEnts, reservedTiles);
+
+        var tr = new AITileReader(server);
+        float2 mySectorDir = math.normalizesafe(FormationOffsets[myIdx % FormationOffsets.Length], new float2(1f, 0f));
+
+        Entity bestEnt = Entity.Null;
+        int2 bestTile = default;
+        float bestScore = float.MaxValue;
+        const float scanRange = 7.5f;
+        float scanR2 = scanRange * scanRange;
+
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<ObjectDataCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.ReadOnly<HealthCD>(),
+            ComponentType.Exclude<PlayerGhost>(),
+            ComponentType.Exclude<EnemyCD>(),
+            ComponentType.Exclude<PickUpItemCD>(),
+            ComponentType.Exclude<TileCD>(),
+            ComponentType.Exclude<PlayerGraveCD>(),
+            ComponentType.Exclude<CanCraftObjectsBuffer>()))
+        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                Entity e = ents[i];
+                if (!IsForageEntityAlive(em, e)) continue;
+                if (reservedEnts.Contains(e) || s.FailedForageCooldowns.ContainsKey(e)) continue;
+
+                float3 pos3 = em.GetComponentData<LocalTransform>(e).Position;
+                float2 p = pos3.xz;
+                if (math.distancesq(p, hostPos) > scanR2 && math.distancesq(p, mePos) > scanR2) continue;
+                if (!AIVision.CanSee(new float3(mePos.x, 0f, mePos.y), p)) continue;
+
+                int2 tile = new int2((int)math.round(p.x), (int)math.round(p.y));
+                if (reservedTiles.Contains(tile)) continue;
+
+                var od = em.GetComponentData<ObjectDataCD>(e);
+                if (od.objectID == ObjectID.None) continue;
+
+                // Layer 1: Never touch rare / tell-only objects (Giant Mushroom, etc.)
+                if (AIRareKinds.TellOnly(od.objectID)) continue;
+
+                // Check ripe edible food source & non-hurting
+                var fs = AIFoodSource.Of(server, e, od.objectID);
+                if (fs.food == ObjectID.None || (fs.plant && !fs.ripe)) continue;
+                if (AICombatArms.Hurts(server, fs.food, 0)) continue;
+
+                // Layer 2: Never touch player-tilled or watered farmland crops
+                if (AIFarmPlotBook.FieldCrop(server, e) || AIFarm.IsDug(tr, tile) || AIFarm.IsWatered(tr, tile)) continue;
+
+                // Layer 3: Never touch base areas, farm plot book tiles, or protected walls
+                if (AIFarmPlotBook.Has(tile) || AIFarmPlotBook.BaseAt(tile) >= 0 || AIEdge.IsProtectedWall(tile)) continue;
+
+                // Layer 4: Never touch player-placed base structures or crafted prefabs
+                if (TunnelSkill.IsBaseStructureId(od.objectID)) continue;
+                var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+                if (info != null && info.objectType == ObjectType.PlaceablePrefab) continue;
+                if (AIWallData.TryGet(server, tr.Top(tile).tileset, out _, out _, out ObjectID floorObj)
+                    && floorObj != ObjectID.None && TunnelSkill.IsBaseStructureId(floorObj))
+                    continue;
+
+                // Bag room check (don't smash food onto the ground when full)
+                if (!AIBody.BagHasRoomFor(server, player, fs.food)) continue;
+
+                float distMe = math.distance(mePos, p);
+                if (distMe > 7.5f) continue;
+                float2 relHost = p - hostPos;
+                float align = math.dot(math.normalizesafe(relHost, float2.zero), mySectorDir);
+                float score = distMe * 1.3f + (1f - align) * 3.5f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestEnt = e;
+                    bestTile = tile;
+                }
+            }
+        }
+
+        if (bestEnt == Entity.Null)
+        {
+            s.ForageAssistActive = false;
+            return false;
+        }
+
+        s.ForageAssistActive = true;
+        s.ForageTargetEntity = bestEnt;
+        s.ForageTargetTile = bestTile;
+        AIBody.StartSkill(server, player, new BreakSkill(bestEnt), now);
+        var started = AIBody.PeekCurrent();
+        if (started == null || started.Status == SkillStatus.Failed)
+        {
+            s.FailedForageCooldowns[bestEnt] = now + 15f;
+            s.ForageAssistActive = false;
+            return false;
+        }
+        return true;
+    }
+
+    // Matches BreakSkill.Alive: skips disabled, destroyed-pending-despawn, or dead entities.
+    private static bool IsForageEntityAlive(EntityManager em, Entity e)
+    {
+        if (e == Entity.Null || !em.Exists(e)) return false;
+        if (em.HasComponent<Disabled>(e)) return false;
+        if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) return false;
+        if (em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0) return false;
+        return true;
+    }
+
+    private static bool IsNaturalMineableWall(World server, AITileReader tr, int2 p, Func<int2, ObjectID, bool> placedWall, out bool isOre, out int wallRed)
     {
         isOre = false;
+        wallRed = 0;
         try
         {
             if (AIEdge.IsProtectedWall(p)) return false;
             tr.Read(p, out var cl);
             if (!cl.HasWall || cl.HasFence || cl.HasImmune) return false;
             isOre = cl.HasOre;
-            // Check base-structure filter using the tile's wall/top object name if known
-            ObjectID topObj = cl.Top.tileset != 0 ? (ObjectID)cl.Top.tileset : ObjectID.None;
-            if (topObj != ObjectID.None && TunnelSkill.IsBaseStructureId(topObj)) return false;
+            // Convert tileset -> ObjectID & damage reduction through AIWallData.TryGet (never cast tileset directly to ObjectID).
+            if (AIWallData.TryGet(server, cl.Wall.tileset, out _, out int red, out ObjectID wallObj))
+            {
+                wallRed = red;
+                if (wallObj != ObjectID.None)
+                {
+                    if (TunnelSkill.IsBaseStructureId(wallObj)) return false;
+                    if (placedWall != null && placedWall(p, wallObj)) return false;
+                }
+            }
             return true;
         }
         catch { return false; }

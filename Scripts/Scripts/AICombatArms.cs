@@ -179,7 +179,9 @@ public static class AICombatArms
     {
         what = "";
         var P = CombatScriptParams.Default;
-        foreach (var a in ReadRanged(server, player)) if (AICombatFire.RangedOk(a, out _) && !AICombatFire.Worn(a, P)) { what = $"slot{a.Slot}:{a.Id}({a.Type})"; return true; }
+        foreach (var a in ReadRanged(server, player))
+            if (AICombatFire.RangedOk(a, out _) && !AICombatFire.Worn(a, P) && CanAffordMana(server, player, a, out _, out _))
+            { what = $"slot{a.Slot}:{a.Id}({a.Type})"; return true; }
         return false;
     }
     // 원거리 R1: another unbroken distance weapon that is no candidate (④ magic only: the line says so; it still runs away)
@@ -250,7 +252,7 @@ public static class AICombatArms
             }
         }
         catch (Exception e) { c.Read = false; AIPlayerSpikeMod.LogError($"combat script: the ranged weapon {id} could not be read (no candidate)", e); }
-        _rangedKind[(id, variation)] = c;
+        if (c.Read) _rangedKind[(id, variation)] = c;
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT ranged kind {id}:{variation} type={type} read={(c.Read ? 1 : 0)} mana={(c.Mana ? 1 : 0)} manaCost={c.ManaCost} curved={(c.Curved ? 1 : 0)} bend={(string.IsNullOrEmpty(c.Bend) ? "-" : c.Bend)} windupBounce={(c.WindupBounce ? 1 : 0)} warmup={(c.Warmup ? 1 : 0)} explosion={c.Explosion} recoil={c.Recoil:F2} extra={c.Extra} cooldown={c.Cooldown:0.##} maxDurability={c.MaxDurability} candidate={(AICombatFire.RangedOk(c, out string w) ? 1 : 0)}{(w != "" ? " (" + w + ")" : "")} (원거리 R1, once per kind)");
         return c;
     }
@@ -316,10 +318,16 @@ public static class AICombatArms
         arm = default;
         var arms = ReadRanged(server, player);
         var P = CombatScriptParams.Default;
+        // Filter valid (notSlot, RangedOk, not Worn) FIRST so broken/worn non-mana weapons don't skew affordable.Count.
+        var valid = new List<CombatRangedArm>(arms.Count);
         var affordable = new List<CombatRangedArm>(arms.Count);
         foreach (var x in arms)
+        {
+            if (x.Slot == notSlot || !AICombatFire.RangedOk(x, out _) || AICombatFire.Worn(x, P)) continue;
+            valid.Add(x);
             if (CanAffordMana(server, player, x, out _, out _)) affordable.Add(x);
-        var pool = (affordable.Count > 0 || requireMana) ? affordable : arms;
+        }
+        var pool = (affordable.Count > 0 || requireMana) ? affordable : valid;
         int k = AICombatFire.PickRanged(pool, P, out string pw, notSlot);
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT weapon fight=#{st.FightN} ranged={(k >= 0 ? $"slot{pool[k].Slot}:{pool[k].Id}" : "none")} why={why} pick='{pw}' candidates=[{AICombatFire.RangedText(arms, P)}]");
         if (k < 0) return -1;
@@ -330,10 +338,14 @@ public static class AICombatArms
     public static int PickRangedQuiet(World server, Entity player, int notSlot)
     {
         var arms = ReadRanged(server, player);
+        var P = CombatScriptParams.Default;
         var affordable = new List<CombatRangedArm>(arms.Count);
         foreach (var x in arms)
+        {
+            if (x.Slot == notSlot || !AICombatFire.RangedOk(x, out _) || AICombatFire.Worn(x, P)) continue;
             if (CanAffordMana(server, player, x, out _, out _)) affordable.Add(x);
-        int k = AICombatFire.PickRanged(affordable, CombatScriptParams.Default, out _, notSlot);
+        }
+        int k = AICombatFire.PickRanged(affordable, P, out _, notSlot);
         return k >= 0 ? affordable[k].Slot : -1;
     }
     // the item now in a slot as a ranged arm (Read false: not a RangeWeapon item there)
@@ -432,6 +444,8 @@ public static class AICombatArms
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[from];
         AIQuickStack.SwapSlots(em, player, buf, hot, from);
+        AICombatCommander.InvalidateDurabilityLock(player, hot);
+        AICombatCommander.InvalidateDurabilityLock(player, from);
         AIMaintenance.NoteSwap(hot, a, from, b);
         swap = $"moved {b.objectID} from bag slot {from} into hotbar slot {hot} ({(a.objectID == ObjectID.None ? "it was empty" : a.objectID + " went to slot " + from)})";
         return hot;

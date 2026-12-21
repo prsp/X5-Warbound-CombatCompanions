@@ -378,6 +378,7 @@ public class BreakSkill : AISkill
     public static HashSet<Entity> NoDamage => S.NoDamage;   // legacy session state; current execution reports damage observations without adding exclusions
     private float _inRangeSince = -1f;
     private readonly Entity _target;
+    internal Entity TargetEntity => _target;
     private ObjectID _id;
     private int _slot;
     private readonly AIWalkStep _walk = new AIWalkStep();

@@ -165,7 +165,8 @@ public sealed partial class CombatScriptSkill
         var ra = AICombatArms.RangedAt(server, player, _st.RangedSlot);
         bool manaOk = AICombatArms.CanAffordMana(server, player, ra, out _, out _);
         if (why == "manaReady" && !manaOk) return false;
-        bool armOk = manaOk && (_st.RangedSlot >= 10 || AICombatFire.RangedOk(ra, out _) && !AICombatFire.Worn(ra, P));
+        // Always verify the ranged item (even in bag slots >= 10) is still a valid, unworn ranged weapon.
+        bool armOk = manaOk && AICombatFire.RangedOk(ra, out _) && !AICombatFire.Worn(ra, P);
         int backsCheck = why == "manaReady" ? 0 : _st.SwitchBacks;
         if (!AICombatFire.BackOk(true, armOk, _st.MeleeWhy, backsCheck, now - _st.SwapAt, P)) return false;
         if (why != "manaReady" && !FireNow(server, player, sense, target, now).Open) return false;
@@ -208,9 +209,14 @@ public sealed partial class CombatScriptSkill
         if (st.HasArm) return false;
         var P = CombatScriptParams.Default;
         var arms = AICombatArms.ReadRanged(server, player);
-        int k = AICombatFire.PickLastResort(arms, P);
+        var affordable = new List<CombatRangedArm>(arms.Count);
+        foreach (var x in arms)
+            if (AICombatFire.LastResortOk(x, P) && AICombatArms.CanAffordMana(server, player, x, out _, out _))
+                affordable.Add(x);
+        var lrPool = affordable.Count > 0 ? affordable : arms;
+        int k = AICombatFire.PickLastResort(lrPool, P);
         if (k < 0) return false;
-        var a = arms[k];
+        var a = lrPool[k];
         st.RangedSlot = a.Slot; st.Ranged = true; st.RangedLast = true; st.RangedWhy = "lastResort"; st.RangedRecoil = a.Recoil; st.Wields++;
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT wield fight=#{st.FightN} to=ranged why=lastResort slot{a.Slot}:{a.Id} candidate={(AICombatFire.RangedOk(a, out string w) ? 1 : 0)}{(w != "" ? "(" + w + ")" : "")} cannotFlee='{why}' — no way to run and no weapon the body fights with: the ranged weapon there is shot (R1 실기 결함 3)");
         return true;
@@ -261,10 +267,15 @@ public sealed partial class CombatScriptSkill
         }
         if (_st.RangedLast && (!ok || worn))
         {
-            // the last resort worn / gone: another one, else nothing in the hand (the hold dodges)
-            int k2 = AICombatFire.PickLastResort(AICombatArms.ReadRanged(server, player), P, s);
+            // the last resort worn / gone: another one (prefer affordable), else nothing in the hand (the hold dodges)
             var arms2 = AICombatArms.ReadRanged(server, player);
-            if (k2 >= 0) { _st.RangedSlot = arms2[k2].Slot; _st.RangedRecoil = arms2[k2].Recoil; _st.Wields++; AIPlayerSpikeMod.Log($"COMBAT-SCRIPT wield fight=#{_st.FightN} to=ranged why=lastResort:{(worn ? "durability:" + a.Durability : "gone")} slot{s}->slot{_st.RangedSlot}:{arms2[k2].Id}"); }
+            var aff2 = new List<CombatRangedArm>(arms2.Count);
+            foreach (var x in arms2)
+                if (x.Slot != s && AICombatFire.LastResortOk(x, P) && AICombatArms.CanAffordMana(server, player, x, out _, out _))
+                    aff2.Add(x);
+            var lrPool2 = aff2.Count > 0 ? aff2 : arms2;
+            int k2 = AICombatFire.PickLastResort(lrPool2, P, s);
+            if (k2 >= 0) { _st.RangedSlot = lrPool2[k2].Slot; _st.RangedRecoil = lrPool2[k2].Recoil; _st.Wields++; AIPlayerSpikeMod.Log($"COMBAT-SCRIPT wield fight=#{_st.FightN} to=ranged why=lastResort:{(worn ? "durability:" + a.Durability : "gone")} slot{s}->slot{_st.RangedSlot}:{lrPool2[k2].Id}"); }
             else { _st.Ranged = false; _st.RangedLast = false; _st.RangedSlot = -1; _st.Wields++; AIPlayerSpikeMod.Log($"COMBAT-SCRIPT wield fight=#{_st.FightN} to=none why=lastResort:{(worn ? "durability:" + a.Durability : "gone")} — no ranged weapon left: the hold dodges"); }
             return null;
         }
@@ -311,7 +322,24 @@ public sealed partial class CombatScriptSkill
                 return null;
             }
             if (ToMelee(server, player, target, now, mwhy)) return null;
-            return null; // No other weapon: stay in ranged mode and hold fire until mana regenerates.
+            // Avoid stalling forever when maxMana < manaCost or stuck waiting for mana with no fallback weapon.
+            bool neverAffordable = false;
+            try
+            {
+                var em = server.EntityManager;
+                if (em.Exists(player) && em.HasComponent<ManaCD>(player))
+                {
+                    var mcd = em.GetComponentData<ManaCD>(player);
+                    if (!mcd.isUnlimited && mcd.maxMana < needMana) neverAffordable = true;
+                }
+            }
+            catch { }
+            if (neverAffordable || (now - Math.Max(_st.TargetHpAt, _shStretchAt) >= P.RangedStuckSeconds))
+            {
+                weaponLost = true;
+                return $"insufficient mana ({curMana}/{needMana}) and no fallback weapon";
+            }
+            return null; // Wait briefly for mana to regenerate while dodging.
         }
         // design-2c 8.2-4: shots with no damage on the target (⑥r: its own progress clock — design 3.8 I5)
         if (_st.Category != CombatFightCategory.ManyRanged && _shStretchShots > 0 && AICombatFire.RangedStuck(_shStretchShots, now - Math.Max(_st.TargetHpAt, _shStretchAt), P))
@@ -335,7 +363,8 @@ public sealed partial class CombatScriptSkill
     // the switch to the melee weapon (the picked one, else a pick now); false: none
     private bool ToMelee(World server, Entity player, AICombatSense.Foe target, float now, string why)
     {
-        if (_st.RangedKiteOnly) return false;
+        bool manaFallback = !string.IsNullOrEmpty(why) && why.StartsWith("mana:", StringComparison.Ordinal);
+        if (_st.RangedKiteOnly && !manaFallback) return false;
         if (_st.MeleeSlot < 0) _st.MeleeSlot = AICombatArms.Pick(server, player, target, _st, now, out _, out _, out _);
         if (_st.MeleeSlot < 0) return false;
         _st.Ranged = false; _st.Wields++; _shSwapAt = now; _st.SwapAt = now; _st.MeleeWhy = why ?? ""; _body.Reset(); _bodySaid = CombatBodyState.Idle; _armAt = -99f;

@@ -234,6 +234,8 @@ public class MineSkill : AISkill
     // A wall on the way (tunnel): go on to the next wall at once instead of standing until the drop is picked up
     // (measured 0.5 s standing per wall); the drop still flies in by auto-pickup, the tunnel reports the total.
     public bool NoPickupWait;
+    internal int2 TargetTile => _target;
+    internal int2 StandTile => _stand;
     private int _estHit = -1;
 
     public override void Cleanup(World server) { _walk.Stop(); }
