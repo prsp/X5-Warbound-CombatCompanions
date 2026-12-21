@@ -239,7 +239,7 @@ internal static class AIEquipHelper
         if (def.IsHand)
         {
             string t = info.objectType.ToString();
-            return AIHandCapabilities.IsWeapon(t) || AICombatDecide.DamagingTool(t);
+            return AIHandCapabilities.IsWeapon(t) || AICombatDecide.DamagingTool(t) || info.objectType == ObjectType.FishingRod;
         }
         return info.objectType == def.RequiredType;
     }

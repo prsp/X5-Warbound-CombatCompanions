@@ -3,7 +3,7 @@ using System;
 // One integer pixel scale for drawing, button geometry and mouse-coordinate conversion.
 public readonly struct AIUiLayout
 {
-    public const int Width = 310, BarHeight = 28, PanelHeight = 368, Margin = 12, Gap = 4;
+    public const int Width = 310, BarHeight = 28, PanelHeight = 418, Margin = 12, Gap = 4;
     public readonly int Scale, BarX, BarY, PanelY;
     public readonly bool Fits;
 

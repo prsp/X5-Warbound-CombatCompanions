@@ -65,6 +65,7 @@ public static class AICharacterStore
     private static string WepPrefKey(string worldId, string aiName) => "CombatCompanions_Wep_" + (worldId ?? "") + "_" + (aiName ?? "");
     private static string _curPrefKey { get => S._curPrefKey; set => S._curPrefKey = value; }
     private static string _curWepKey { get => S._curWepKey; set => S._curWepKey = value; }
+    internal static CharacterData CurrentData => _current;
 
     private static void Write(State st, string path, CharacterData cd)
     {
@@ -391,6 +392,16 @@ public static class AICharacterStore
             if (em.HasComponent<SoulsInfoCD>(player))
             {
                 em.SetComponentData(player, new SoulsInfoCD { hasUnlockedSouls = ai.hasUnlockedSouls });
+            }
+
+            // 11. Skill Talents (clear any cloned host perks and apply this AI's own saved talent tree)
+            try
+            {
+                AISkillTalentHelper.ApplyToServerEntity(server, player, AIPlayerSpikeMod.WorldId, aiName, _current);
+            }
+            catch (Exception pe)
+            {
+                AIPlayerSpikeMod.LogError($"AI character: skill talent apply failed for '{aiName}'", pe);
             }
 
             int aItems = 0;
@@ -733,6 +744,13 @@ public static class AICharacterStore
             for (int i = 0; i < souls.Length; i++) cd.collectedSouls.Add(souls[i].soulId);
         }
         if (em.HasComponent<SoulsInfoCD>(player)) cd.hasUnlockedSouls = em.GetComponentData<SoulsInfoCD>(player).hasUnlockedSouls;
+
+        // Sync AI's own saved skill talent tree into CharacterData + PlayerPrefs (per worldId + aiName)
+        try
+        {
+            AISkillTalentHelper.SaveFromServer(AIPlayerSpikeMod.WorldId, AIAgent.Cur != null ? AIAgent.Cur.Name : "", cd);
+        }
+        catch { }
 
         // Keep lastActiveSession unset so every (re)connect reloads the inventory from this file.
         cd.lastActiveSession = default;

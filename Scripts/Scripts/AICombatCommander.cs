@@ -63,6 +63,24 @@ public static class AICombatCommander
         public Entity ForageTargetEntity;
         public int2 ForageTargetTile;
         public readonly Dictionary<Entity, float> FailedForageCooldowns = new Dictionary<Entity, float>();
+
+        // Stance-Mimicking Fishing Assist (Fish ON) — per companion (default OFF)
+        public bool FishingAssist;
+        public float NextFishCheckAt;
+        public bool FishAssistActive;
+        public int2 FishStandTile;
+        public int2 FishWaterTile;
+        public float HostLastFishingSeenAt = -999f;
+        public float HostNonRodSince;
+        public float NextHostWaterCheckAt;
+        public bool HostWaterNear;
+        public bool HostFishMiniGame;           // the host's own Legacy Fishing Minigame flag (read from the host's FishingStateCD)
+        public FishSkill FishSkillRef;
+        public readonly Dictionary<int2, float> FailedFishSpots = new Dictionary<int2, float>();
+        // per-companion log throttles (reset every time the switch is turned on)
+        public bool FishLoggedNoRod, FishLoggedBagFull, FishLoggedNoSpot, FishLoggedNoSlot;
+        public string LastFishDiagReason = "";
+        public int LastFishHp = -1;
     }
 
     private static readonly Dictionary<string, State> States = new Dictionary<string, State>();
@@ -85,12 +103,37 @@ public static class AICombatCommander
         new float2( 2.2f,  1.2f), // 3: Ranger
     };
 
+    private static string AssistPrefKey(string id, string kind) => $"CombatCompanions_Pref_{id}_{kind}";
+
+    private static void LoadAssistPrefs(State s, string key)
+    {
+        try
+        {
+            s.MiningAssist = UnityEngine.PlayerPrefs.GetInt(AssistPrefKey(key, "Mine"), 0) == 1;
+            s.ForageAssist = UnityEngine.PlayerPrefs.GetInt(AssistPrefKey(key, "Food"), 0) == 1;
+            s.FishingAssist = UnityEngine.PlayerPrefs.GetInt(AssistPrefKey(key, "Fish"), 0) == 1;
+        }
+        catch { }
+    }
+
+    private static void SaveAssistPref(AIAgent a, string kind, bool on)
+    {
+        try
+        {
+            string key = a != null ? a.Id : "claude";
+            UnityEngine.PlayerPrefs.SetInt(AssistPrefKey(key, kind), on ? 1 : 0);
+            UnityEngine.PlayerPrefs.Save();
+        }
+        catch { }
+    }
+
     private static State StateOf(AIAgent a)
     {
         string key = a != null ? a.Id : "claude";
         if (!States.TryGetValue(key, out var s))
         {
             s = new State();
+            LoadAssistPrefs(s, key);
             States[key] = s;
         }
         return s;
@@ -119,6 +162,7 @@ public static class AICombatCommander
         s.MiningAssist = on;
         s.NextMineCheckAt = 0f;
         if (!on) s.MineAssistActive = false;
+        SaveAssistPref(ag, "Mine", on);
         AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: mining assist {(on ? "ON" : "OFF")} for {ag?.Name}");
     }
     public static string MiningAssistText(AIAgent a = null) => IsMiningAssist(a) ? "ON" : "OFF";
@@ -131,9 +175,26 @@ public static class AICombatCommander
         s.ForageAssist = on;
         s.NextForageCheckAt = 0f;
         if (!on) s.ForageAssistActive = false;
+        SaveAssistPref(ag, "Food", on);
         AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: forage assist {(on ? "ON" : "OFF")} for {ag?.Name}");
     }
     public static string ForageAssistText(AIAgent a = null) => IsForageAssist(a) ? "ON" : "OFF";
+
+    public static bool IsFishingAssist(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).FishingAssist;
+    public static void SetFishingAssist(bool on, AIAgent a = null)
+    {
+        var ag = a ?? AIAgent.Cur;
+        var s = StateOf(ag);
+        s.FishingAssist = on;
+        s.NextFishCheckAt = 0f;
+        s.FishLoggedNoRod = s.FishLoggedBagFull = s.FishLoggedNoSpot = s.FishLoggedNoSlot = false;
+        s.LastFishDiagReason = "";
+        s.LastFishHp = -1;
+        if (!on) s.FishAssistActive = false;
+        SaveAssistPref(ag, "Fish", on);
+        AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: fish assist {(on ? "ON" : "OFF")} for {ag?.Name}");
+    }
+    public static string FishingAssistText(AIAgent a = null) => IsFishingAssist(a) ? "ON" : "OFF";
 
     public static void Reset()
     {
@@ -153,6 +214,23 @@ public static class AICombatCommander
         s.NextForageCheckAt = 0f;
         s.ForageAssistActive = false;
         s.ForageTargetEntity = Entity.Null;
+        s.FishingAssist = false;
+        s.NextFishCheckAt = 0f;
+        s.FishAssistActive = false;
+        s.FishStandTile = default;
+        s.FishWaterTile = default;
+        s.HostLastFishingSeenAt = -999f;
+        s.HostNonRodSince = 0f;
+        s.NextHostWaterCheckAt = 0f;
+        s.HostWaterNear = false;
+        s.HostFishMiniGame = false;
+        s.FishSkillRef = null;
+        s.FailedFishSpots.Clear();
+        s.FishLoggedNoRod = s.FishLoggedBagFull = s.FishLoggedNoSpot = s.FishLoggedNoSlot = false;
+        s.LastFishDiagReason = "";
+        s.LastFishHp = -1;
+        // Preserve the player's saved assist toggles across world resets/reloads.
+        LoadAssistPrefs(s, AIAgent.Cur != null ? AIAgent.Cur.Id : "claude");
         s.LockedDurability.Clear();
         s.PendingInvalidate.Clear();
         s.FailedMineCooldowns.Clear();
@@ -179,8 +257,10 @@ public static class AICombatCommander
         s.WanderUntil = 0f;
         s.MineAssistActive = false;
         s.ForageAssistActive = false;
+        s.FishAssistActive = false;
+        AISummonAssist.Reset(AIAgent.Cur);
         var curIdle = AIBody.PeekCurrent();
-        if (curIdle is MineSkill || curIdle is BreakSkill)
+        if (curIdle is MineSkill || curIdle is BreakSkill || curIdle is FishSkill)
         {
             var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null;
             Entity p = AIPlayerSpikeMod.ServerPlayerOf(AIAgent.Cur);
@@ -230,6 +310,10 @@ public static class AICombatCommander
             EndEscort(server, player, now, s);
         }
 
+        // Summon Tome Auto-Cast: runs only in CombatAssist when NOT escorting, NOT eating, and NOT critical HP.
+        try { AISummonAssist.Tick(server, player, now); }
+        catch (Exception se) { AIPlayerSpikeMod.LogError("summon assist tick failed", se); }
+
         // Auto-teleport catch-up when companion is too far from the host (> 30 tiles)
         if (now >= s.NextTeleportAt)
         {
@@ -265,7 +349,20 @@ public static class AICombatCommander
                 AIBody.Stop(server, player, now, "mining assist disabled", hard: true);
         }
 
-        // Auto-Forage Assist: lower priority than Escort, Teleport, Combat, EatSkill, and MiningAssist.
+        // Stance-Mimicking Fishing Assist: lower priority than Escort, Teleport, Combat, EatSkill and MiningAssist, higher than Forage.
+        if (s.FishingAssist && escortHost != Entity.Null && escortHost != player)
+        {
+            if (TryTickFishingAssist(server, player, escortHost, now, s))
+                return;
+        }
+        else if (s.FishAssistActive)
+        {
+            s.FishAssistActive = false;
+            if (AIBody.PeekCurrent() is FishSkill)
+                AIBody.Stop(server, player, now, "fish assist disabled", hard: true);
+        }
+
+        // Auto-Forage Assist: lower priority than Escort, Teleport, Combat, EatSkill, MiningAssist and FishingAssist.
         if (s.ForageAssist && escortHost != Entity.Null && escortHost != player)
         {
             if (TryTickForageAssist(server, player, escortHost, now, s))
@@ -620,9 +717,16 @@ public static class AICombatCommander
     internal static void ApplySpreadAndWander(World server, Entity player, float now, ref ClientInput ci)
     {
         if (server == null || !server.IsCreated || player == Entity.Null) return;
+        // Legacy Fishing Minigame flag for this body's cast: mirrors the host's own setting (default OFF = Instant Catch).
+        { var sf = StateOf(AIAgent.Cur); ci.useFishingMiniGame = sf.FishAssistActive && sf.HostFishMiniGame; }
         if (StateOf(AIAgent.Cur).Escorting) return;
+        // Apply Summon Tome windup / release right before AIBody.ApplySecondaryRelease runs in AIPlayerSpikeMod.
+        AISummonAssist.ApplyInput(server, player, now, ref ci);
+        if (AISummonAssist.IsCasting(AIAgent.Cur)) return;
         // Do not fight an active MineSkill or Forage BreakSkill with anti-overlap/formation/wander vectors.
         var curSpread = AIBody.PeekCurrent();
+        // Never nudge a fishing body: a step could drop the bobber / walk it into the water (the state ends when it moves).
+        if (curSpread is FishSkill activeFish && activeFish.Status == SkillStatus.Running) return;
         if (curSpread is MineSkill activeMine && activeMine.Status == SkillStatus.Running) return;
         if (StateOf(AIAgent.Cur).ForageAssistActive && curSpread is BreakSkill activeBreak && activeBreak.Status == SkillStatus.Running) return;
         if (math.lengthsq(ci.movementDirection) > 0.01f) return;
@@ -792,12 +896,13 @@ public static class AICombatCommander
         var s = StateOf(ag);
         bool ownsMine = s.MiningAssist && s.MineAssistActive;
         bool ownsForage = s.ForageAssist && s.ForageAssistActive;
-        if (!ownsMine && !ownsForage) return false;
+        bool ownsFish = s.FishingAssist && s.FishAssistActive;
+        if (!ownsMine && !ownsForage && !ownsFish) return false;
         using (AIAgent.Enter(ag))
         {
             var cur = AIBody.PeekCurrent();
             if (cur == null || cur.Status != SkillStatus.Running) return false;
-            return (ownsMine && cur is MineSkill) || (ownsForage && cur is BreakSkill);
+            return (ownsMine && cur is MineSkill) || (ownsForage && cur is BreakSkill) || (ownsFish && cur is FishSkill);
         }
     }
 
@@ -1289,6 +1394,498 @@ public static class AICombatCommander
         if (em.HasComponent<Disabled>(e)) return false;
         if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) return false;
         if (em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0) return false;
+        return true;
+    }
+
+    // ---- Stance-Mimicking Fishing Assist ("Fish ON") ----
+    // The companion fishes only while the HOST is in a fishing stance (casting/fishing, or holding an unbroken rod standing
+    // still next to water). Combat/EatSkill/Mining keep priority; Forage waits. Server-side only; no Harmony/reflection.
+    private const int HostSafeEnd = 27;   // slots [27, 30) belong to X5MultiPet's reserve: never scanned, never touched
+
+    private static void SampleHostSpeed(State s, float2 hostPos, float now)
+    {
+        if (s.LastHostSampleAt > 0f)
+        {
+            float dt = now - s.LastHostSampleAt;
+            if (dt > 0.05f)
+            {
+                float inst = math.distance(hostPos, s.LastHostPosForMine) / dt;
+                s.HostMoveSpeedForMine = math.lerp(s.HostMoveSpeedForMine, inst, 0.45f);
+                s.LastHostPosForMine = hostPos;
+                s.LastHostSampleAt = now;
+            }
+        }
+        else
+        {
+            s.LastHostPosForMine = hostPos;
+            s.LastHostSampleAt = now;
+            s.HostMoveSpeedForMine = 0f;
+        }
+    }
+
+    private static void LogFishDiag(State s, AIAgent meAgent, string reason)
+    {
+        if (s.LastFishDiagReason == reason) return;
+        s.LastFishDiagReason = reason;
+        AIPlayerSpikeMod.Log($"FISH-ASSIST {meAgent?.Name}: waiting (reason={reason})");
+    }
+
+    private static bool IsHoldingFishingRod(EntityManager em, Entity entity)
+    {
+        if (!em.HasComponent<EquippedObjectCD>(entity)) return false;
+        var eq = em.GetComponentData<EquippedObjectCD>(entity);
+        if (!eq.isBroken)
+        {
+            var od = eq.containedObject.objectData;
+            if (od.objectID != ObjectID.None)
+            {
+                var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+                if (info != null && info.objectType == ObjectType.FishingRod) return true;
+            }
+        }
+        // Fallback: check the host/player's ContainedObjectsBuffer at equippedSlotIndex in case EquippedObjectCD lags.
+        if (em.HasBuffer<ContainedObjectsBuffer>(entity))
+        {
+            var buf = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
+            int slot = eq.equippedSlotIndex;
+            if (slot >= 0 && slot < buf.Length)
+            {
+                var od = buf[slot].objectData;
+                if (od.objectID != ObjectID.None && !PlayerController.ItemIsBroken(od))
+                {
+                    var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+                    if (info != null && info.objectType == ObjectType.FishingRod) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool IsOpenWaterCell(in AITileReader.Cell c) =>
+        c.HasWater && !c.HasBridge && !c.HasWall && !c.HasFence;
+
+    // Fishing-specific threat check: ignores passive SlimeBlob unless right next to the AI (<= 2.2f) or the AI took damage,
+    // and ignores enemies behind walls / out of line-of-sight. Always yields immediately if AIBrain is in combat.
+    private static bool HasFishingThreat(EntityManager em, Entity player, float2 mePos, float2 hostPos, State s, out string why)
+    {
+        why = "";
+        if (AIBrain.InCombatNow) { why = "brain in combat"; return true; }
+        bool tookDamage = false;
+        if (em.HasComponent<HealthCD>(player))
+        {
+            int hp = em.GetComponentData<HealthCD>(player).health;
+            if (s.LastFishHp >= 0 && hp < s.LastFishHp) tookDamage = true;
+            s.LastFishHp = hp;
+        }
+        if (tookDamage) { why = "companion took damage"; return true; }
+
+        const float range = 7.5f;
+        float r2 = range * range;
+        float3 mePos3 = new float3(mePos.x, 0f, mePos.y);
+        float3 hostPos3 = new float3(hostPos.x, 0f, hostPos.y);
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                var e = ents[i];
+                if (!em.Exists(e) || em.HasComponent<Disabled>(e)) continue;
+                if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+                if (!AIEnemyFilter.IsHostileEnemy(em, e, player)) continue;
+                float2 p = em.GetComponentData<LocalTransform>(e).Position.xz;
+                float dMeSq = math.distancesq(p, mePos);
+                float dHostSq = math.distancesq(p, hostPos);
+                if (dMeSq > r2 && dHostSq > r2) continue;
+
+                ObjectID eid = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).objectID : ObjectID.None;
+                if (eid == ObjectID.SlimeBlob && dMeSq > 2.2f * 2.2f) continue;
+
+                bool visible = (dMeSq <= r2 && AIVision.CanSee(mePos3, p)) || (dHostSq <= r2 && AIVision.CanSee(hostPos3, p));
+                if (!visible) continue;
+
+                why = $"enemy {eid} near";
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasWaterNear(World server, float2 center, int radius)
+    {
+        var tr = new AITileReader(server);
+        int2 ct = new int2((int)math.round(center.x), (int)math.round(center.y));
+        for (int dx = -radius; dx <= radius; dx++)
+            for (int dy = -radius; dy <= radius; dy++)
+            {
+                if (dx * dx + dy * dy > radius * radius) continue;
+                try
+                {
+                    tr.Read(ct + new int2(dx, dy), out var c);
+                    if (IsOpenWaterCell(c)) return true;
+                }
+                catch { }
+            }
+        return false;
+    }
+
+    // Host fishing stance with hysteresis. A real fishing state, or (unbroken rod in hand + speed <= 3.8 tiles/s + water within
+    // 8 tiles) refreshes HostLastFishingSeenAt; the stance then lasts 1.5 s past the last sighting (the host is re-casting).
+    // Holding anything else (not a rod) for more than 1.0 s ends it at once.
+    private static bool EvaluateHostFishingStance(World server, EntityManager em, Entity host, float2 hostPos, float now, State s, out string diag)
+    {
+        diag = "";
+        bool hostFishing = false;
+        if (em.HasComponent<PlayerState.PlayerStateCD>(host))
+            hostFishing = em.GetComponentData<PlayerState.PlayerStateCD>(host).HasAnyState(PlayerState.PlayerStateEnum.Fishing);
+        if (hostFishing && em.HasComponent<PlayerState.FishingStateCD>(host))
+            s.HostFishMiniGame = em.GetComponentData<PlayerState.FishingStateCD>(host).useFishingMiniGame;
+        bool holdsRod = IsHoldingFishingRod(em, host);
+        bool rodStance = false;
+        if (holdsRod && s.HostMoveSpeedForMine <= 3.8f)
+        {
+            if (now >= s.NextHostWaterCheckAt)
+            {
+                s.HostWaterNear = HasWaterNear(server, hostPos, 8);
+                s.NextHostWaterCheckAt = now + 1f;
+            }
+            rodStance = s.HostWaterNear;
+        }
+        if (hostFishing || rodStance) s.HostLastFishingSeenAt = now;
+        if (holdsRod || hostFishing) s.HostNonRodSince = 0f;
+        else if (s.HostNonRodSince <= 0f) s.HostNonRodSince = now;
+        if (s.HostNonRodSince > 0f && now - s.HostNonRodSince > 1.0f) { diag = "host not holding rod"; return false; }
+        if (now - s.HostLastFishingSeenAt > 1.5f)
+        {
+            if (!holdsRod) diag = "host not holding rod";
+            else if (s.HostMoveSpeedForMine > 3.8f) diag = $"host moving fast ({s.HostMoveSpeedForMine:F1})";
+            else if (!s.HostWaterNear) diag = "no water within 8 tiles of host";
+            else diag = "host stance expired";
+            return false;
+        }
+        return true;
+    }
+
+    // Called by FishSkill.Cooldown: may this companion cast again from the same stand?
+    internal static bool FishCanRepeat(World server, Entity player, float now, int rodSlot, out string why)
+    {
+        why = "";
+        var s = StateOf(AIAgent.Cur);
+        var em = server.EntityManager;
+        Entity host = AIBody.HostEntity(server);
+        if (!s.FishingAssist) { why = "fish assist off"; return false; }
+        if (host == Entity.Null || host == player || !em.Exists(host) || !em.HasComponent<LocalTransform>(host) || !em.HasComponent<LocalTransform>(player))
+        { why = "host gone"; return false; }
+        float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
+        float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
+        SampleHostSpeed(s, hostPos, now);
+        if (HasFishingThreat(em, player, mePos, hostPos, s, out why)) return false;
+        if (math.distance(mePos, hostPos) > 9.5f) { why = "host moved away"; return false; }
+        if (!EvaluateHostFishingStance(server, em, host, hostPos, now, s, out why)) return false;
+        if (AIBody.BagEmptySlots(server, player) == 0)
+        {
+            if (!s.FishLoggedBagFull) { s.FishLoggedBagFull = true; AIPlayerSpikeMod.Log($"FISH: {AIAgent.Cur?.Name} bag is full, fishing paused"); }
+            why = "bag full";
+            return false;
+        }
+        return true;
+    }
+
+    // Live reservations of OTHER online companions that are currently running a FishSkill (zero ghost reservations).
+    private static void CollectLiveFishReservations(AIAgent meAgent, HashSet<int2> reservedStands, HashSet<int2> reservedWaters)
+    {
+        reservedStands.Clear();
+        reservedWaters.Clear();
+        foreach (var other in AIAgent.All)
+        {
+            if (other == meAgent || !AIPlayerSpikeMod.IsJoined(other)) continue;
+            using (AIAgent.Enter(other))
+            {
+                if (AIBody.PeekCurrent() is FishSkill fk && fk.Status == SkillStatus.Running)
+                {
+                    reservedStands.Add(fk.StandTile);
+                    reservedWaters.Add(fk.WaterTile);
+                }
+            }
+        }
+    }
+
+    private static bool IsEquipmentSlotOf(EntityManager em, Entity player, int slot)
+    {
+        if (!em.HasComponent<EquipmentCD>(player)) return false;
+        EquipmentCD eq = em.GetComponentData<EquipmentCD>(player);
+        return slot == eq.helmSlotIndex || slot == eq.breastSlotIndex || slot == eq.pantsSlotIndex || slot == eq.necklaceSlotIndex
+            || slot == eq.ring1SlotIndex || slot == eq.ring2SlotIndex || slot == eq.offHandIndex || slot == eq.bagIndex || slot == eq.lanternIndex;
+    }
+
+    // The best unbroken rod (higher tier ObjectID = stronger) in this companion's own slots 0..MainEnd (supports JuteBag 40 slots;
+    // never touches the host entity). A rod in the bag is swapped into the hotbar (durability lock invalidated for both slots
+    // immediately after the swap: no repair). Returns -1 when there is no usable rod.
+    private static int EnsureRodOnHotbar(World server, Entity player, State s, float now)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return -1;
+        if (player == AIBody.HostEntity(server)) return -1;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, false);
+        int end = math.min(AIBody.MainEnd(em, player, buf.Length), buf.Length);
+        int bestSlot = -1, bestTier = -1;
+        for (int i = 0; i < end; i++)
+        {
+            var od = buf[i].objectData;
+            if (od.objectID == ObjectID.None) continue;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info == null || info.objectType != ObjectType.FishingRod) continue;
+            if (PlayerController.ItemIsBroken(od)) continue;
+            int tier = (int)od.objectID;   // Wood < Tin < Iron < Scarlet < Octarine < Galaxite < Solarite
+            if (tier > bestTier || (tier == bestTier && i < 10 && bestSlot >= 10)) { bestTier = tier; bestSlot = i; }
+        }
+        if (bestSlot < 0)
+        {
+            if (!s.FishLoggedNoRod) { s.FishLoggedNoRod = true; AIPlayerSpikeMod.Log($"FISH: {AIAgent.Cur?.Name} has no usable fishing rod (skipping)"); }
+            return -1;
+        }
+        if (bestSlot < 10) return bestSlot;
+
+        int hot = -1;
+        int hotEnd = math.min(10, buf.Length);
+        int heldSlot = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
+        // Pass 1: empty non-equipment hotbar slot.
+        for (int i = 0; i < hotEnd && hot < 0; i++)
+            if (buf[i].objectData.objectID == ObjectID.None && !IsEquipmentSlotOf(em, player, i)) hot = i;
+        // Pass 2: 9 down to 0, junk/blocks/non-combat-non-tool items.
+        for (int i = hotEnd - 1; i >= 0 && hot < 0; i--)
+        {
+            if (IsEquipmentSlotOf(em, player, i)) continue;
+            var od = buf[i].objectData;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info == null) { hot = i; break; }
+            string t = info.objectType.ToString();
+            if (AIHandCapabilities.IsWeapon(t) || AICombatDecide.DamagingTool(t) || info.objectType == ObjectType.Eatable
+                || info.objectType == ObjectType.FishingRod || info.objectType == ObjectType.Offhand || info.objectType == ObjectType.Lantern) continue;
+            hot = i;
+        }
+        // Pass 3: 9 down to 0, any non-equipment, non-primary-weapon slot (e.g. food/tools/blocks).
+        for (int i = hotEnd - 1; i >= 0 && hot < 0; i--)
+        {
+            if (IsEquipmentSlotOf(em, player, i)) continue;
+            var od = buf[i].objectData;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info != null && AIHandCapabilities.IsWeapon(info.objectType.ToString())) continue;
+            hot = i;
+        }
+        // Pass 4 (last resort when 0..9 are all weapons/tools): slot 9 (or 8 if 9 is currently held/equipment).
+        if (hot < 0)
+        {
+            for (int i = hotEnd - 1; i >= 0 && hot < 0; i--)
+                if (!IsEquipmentSlotOf(em, player, i) && i != heldSlot) hot = i;
+        }
+        if (hot < 0)
+        {
+            if (!s.FishLoggedNoSlot) { s.FishLoggedNoSlot = true; AIPlayerSpikeMod.Log($"FISH: {AIAgent.Cur?.Name} has no hotbar slot free for the rod (skipping)"); }
+            return -1;
+        }
+        AIQuickStack.SwapSlots(em, player, buf, hot, bestSlot);
+        InvalidateDurabilityLock(player, hot);
+        InvalidateDurabilityLock(player, bestSlot);
+        AIPlayerSpikeMod.Log($"FISH: {AIAgent.Cur?.Name} moved rod slot {bestSlot} -> hotbar {hot}");
+        return hot;
+    }
+
+    // 360-degree shore stand + open-water tile (works on 1x1 ponds and every water/lava biome).
+    private static bool FindFishSpot(World server, Entity player, AITileReader tr, float2 hostPos, float2 mePos, int myIdx, State s,
+        HashSet<int2> reservedStands, HashSet<int2> reservedWaters, out int2 bestStand, out int2 bestWater)
+    {
+        bestStand = default; bestWater = default;
+        HashSet<int2> blocked; try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = null; }
+        int2 hostTile = new int2((int)math.round(hostPos.x), (int)math.round(hostPos.y));
+        int2 meTile = new int2((int)math.round(mePos.x), (int)math.round(mePos.y));
+        var shut = AIEdge.ShutDoorsNear(server, hostTile, 12);
+        float2 formation = hostPos + FormationOffsets[myIdx % FormationOffsets.Length];
+        var cands = new List<(float score, int2 stand, int2 water)>();
+        const int R = 7;
+        for (int dx = -R; dx <= R; dx++)
+        {
+            for (int dy = -R; dy <= R; dy++)
+            {
+                int2 p = hostTile + new int2(dx, dy);
+                float dHost = math.distance((float2)p, hostPos);
+                if (dHost < 1.4f || dHost > 7f) continue;
+                if (reservedStands.Contains(p) || s.FailedFishSpots.ContainsKey(p)) continue;
+                try
+                {
+                    tr.Read(p, out var sc);
+                    if (!(sc.Walkable && !sc.HasWall && !sc.HasFence && !sc.HasRoot && !(sc.HasWater && !sc.HasBridge))) continue;
+                    if (!AIEdge.StandOk(tr, p, blocked, shut)) continue;
+
+                    // Lightweight reachability check: known walkable OR nearby (<= 4.5f) with no wall/fence directly at midpoint.
+                    float dMe = math.distance(mePos, (float2)p);
+                    bool reachable = AITravel.KnownWalkable(p);
+                    if (!reachable && dMe <= 4.5f)
+                    {
+                        int2 meMid = new int2((int)math.round((meTile.x + p.x) * 0.5f), (int)math.round((meTile.y + p.y) * 0.5f));
+                        tr.Read(meMid, out var mmc);
+                        if (!mmc.HasWall && !mmc.HasFence) reachable = true;
+                    }
+                    if (!reachable) continue;
+
+                    // Scan water tiles in all 360 degrees (including diagonals) at distance 1.4..4.0.
+                    for (int wx = -4; wx <= 4; wx++)
+                    {
+                        for (int wy = -4; wy <= 4; wy++)
+                        {
+                            if (wx == 0 && wy == 0) continue;
+                            float wd = math.sqrt(wx * wx + wy * wy);
+                            if (wd < 1.4f || wd > 4.0f) continue;
+                            int2 wp = p + new int2(wx, wy);
+                            tr.Read(wp, out var wc);
+                            if (!IsOpenWaterCell(wc)) continue;
+                            int2 mid = new int2((int)math.round((p.x + wp.x) * 0.5f), (int)math.round((p.y + wp.y) * 0.5f));
+                            if (!mid.Equals(p) && !mid.Equals(wp))
+                            {
+                                tr.Read(mid, out var midc);
+                                if (midc.HasWall || midc.HasFence) continue;
+                            }
+                            float score = dMe + 0.8f * math.distance((float2)p, formation) + 0.15f * wd + (reservedWaters.Contains(wp) ? 8f : 0f);
+                            cands.Add((score, p, wp));
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        if (cands.Count == 0) return false;
+        cands.Sort((a, b) => a.score.CompareTo(b.score));
+        bestStand = cands[0].stand;
+        bestWater = cands[0].water;
+        return true;
+    }
+
+    private static bool TryTickFishingAssist(World server, Entity player, Entity host, float now, State s)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null || host == Entity.Null) return false;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.Exists(host) || !em.HasComponent<LocalTransform>(player) || !em.HasComponent<LocalTransform>(host))
+            return false;
+
+        var meAgent = AIAgent.Cur;
+        int myIdx = meAgent != null ? meAgent.Index : 0;
+        float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
+        float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
+        float hostDist = math.distance(mePos, hostPos);
+        SampleHostSpeed(s, hostPos, now);
+
+        var curSkill = AIBody.PeekCurrent();
+        bool fishRunning = curSkill is FishSkill && curSkill.Status == SkillStatus.Running;
+
+        // Priority 1: Combat — ignore passive SlimeBlob unless close (<= 2.2f) or damaged; ignore enemies behind walls.
+        if (HasFishingThreat(em, player, mePos, hostPos, s, out string threatWhy))
+        {
+            if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: " + threatWhy, hard: true);
+            s.FishAssistActive = false;
+            LogFishDiag(s, meAgent, threatWhy);
+            return false;
+        }
+        // Priority 2: Leash — host moved away (> 9.5 tiles): stop and run after them.
+        if (hostDist > 9.5f)
+        {
+            if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: host moved away (leash)", hard: true);
+            s.FishAssistActive = false;
+            LogFishDiag(s, meAgent, $"leash ({hostDist:F1} > 9.5)");
+            return false;
+        }
+        // Never interrupt CombatScriptSkill or EatSkill; let a running Forage BreakSkill finish (~1 s) before fishing.
+        if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
+        {
+            LogFishDiag(s, meAgent, $"busy ({curSkill.Name})");
+            return false;
+        }
+        if (s.ForageAssistActive && curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
+        {
+            LogFishDiag(s, meAgent, "waiting for forage BreakSkill");
+            return false;
+        }
+
+        // Host stance (with hysteresis); leaving it stops the skill immediately.
+        if (!EvaluateHostFishingStance(server, em, host, hostPos, now, s, out string stanceWhy))
+        {
+            if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: " + stanceWhy, hard: true);
+            s.FishAssistActive = false;
+            LogFishDiag(s, meAgent, stanceWhy);
+            return false;
+        }
+
+        if (now < s.NextFishCheckAt) return fishRunning;
+        s.NextFishCheckAt = now + 0.6f;
+
+        if (s.FishAssistActive)
+        {
+            if (fishRunning) return true;
+            // The skill ended (AIBody.EndSkill clears Current): a failed one blacklists its stand for 20 s.
+            var ended = s.FishSkillRef;
+            if (ended != null && ended.Status == SkillStatus.Failed) s.FailedFishSpots[ended.StandTile] = now + 20f;
+            s.FishAssistActive = false;
+            s.FishSkillRef = null;
+        }
+
+        if (hostDist > 7.5f)
+        {
+            LogFishDiag(s, meAgent, $"catching up to host ({hostDist:F1} > 7.5)");
+            return false;
+        }
+        if (s.HostMoveSpeedForMine > 3.8f)
+        {
+            LogFishDiag(s, meAgent, $"host moving fast ({s.HostMoveSpeedForMine:F1})");
+            return false;
+        }
+
+        if (s.FailedFishSpots.Count > 0)
+        {
+            var expired = new List<int2>();
+            foreach (var kv in s.FailedFishSpots) if (now >= kv.Value) expired.Add(kv.Key);
+            for (int i = 0; i < expired.Count; i++) s.FailedFishSpots.Remove(expired[i]);
+        }
+
+        int rodSlot = EnsureRodOnHotbar(server, player, s, now);
+        if (rodSlot < 0)
+        {
+            LogFishDiag(s, meAgent, "no usable rod");
+            return false;
+        }
+        if (AIBody.BagEmptySlots(server, player) == 0)
+        {
+            if (!s.FishLoggedBagFull) { s.FishLoggedBagFull = true; AIPlayerSpikeMod.Log($"FISH: {meAgent?.Name} bag is full (skipping)"); }
+            LogFishDiag(s, meAgent, "bag full");
+            return false;
+        }
+
+        var reservedStands = new HashSet<int2>();
+        var reservedWaters = new HashSet<int2>();
+        CollectLiveFishReservations(meAgent, reservedStands, reservedWaters);
+        var tr = new AITileReader(server);
+        if (!FindFishSpot(server, player, tr, hostPos, mePos, myIdx, s, reservedStands, reservedWaters, out int2 stand, out int2 water))
+        {
+            if (!s.FishLoggedNoSpot) { s.FishLoggedNoSpot = true; AIPlayerSpikeMod.Log($"FISH: {meAgent?.Name} found no free shore spot near the host"); }
+            LogFishDiag(s, meAgent, "no shore spot");
+            return false;
+        }
+        s.FishLoggedNoSpot = false;
+
+        var skill = new FishSkill(stand, water, rodSlot);
+        s.FishAssistActive = true;
+        s.FishStandTile = stand;
+        s.FishWaterTile = water;
+        s.FishSkillRef = skill;
+        AIBody.StartSkill(server, player, skill, now);
+        var started = AIBody.PeekCurrent();
+        if (started != skill || started.Status == SkillStatus.Failed)
+        {
+            s.FailedFishSpots[stand] = now + 20f;
+            s.FishAssistActive = false;
+            s.FishSkillRef = null;
+            LogFishDiag(s, meAgent, "skill failed to start");
+            return false;
+        }
+        s.LastFishDiagReason = "active";
+        AIPlayerSpikeMod.Log($"FISH-ASSIST {meAgent?.Name}: start stand=({stand.x},{stand.y}) water=({water.x},{water.y}) rodSlot={rodSlot} legacyMini={s.HostFishMiniGame}");
         return true;
     }
 

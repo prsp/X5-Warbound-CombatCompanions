@@ -81,6 +81,32 @@ public partial class AIPlayerSpikeMod
             if (arg == "off" || arg == "끄기" || stopAll) { foreach (var a in AIAgent.All) if (arg == "off" || arg == "끄기" || IsJoined(a)) targets.Add(a); }
             else targets.Add(DefaultAgent());
         }
+        if (all && (arg == "stack" || arg == "quickstack"))
+        {
+            Reply(AISmartQuickStack.QuickStackAll(server));
+            return true;
+        }
+        if (all && (arg == "perk" || arg == "perks"))
+        {
+            string pWord = parts.Length > 2 ? parts[2].ToLowerInvariant() : "auto";
+            if (pWord == "reset")
+            {
+                int count = 0;
+                for (int i = 0; i < AIAgent.All.Length; i++)
+                {
+                    var ag = AIAgent.All[i];
+                    if (!IsJoined(ag)) continue;
+                    Entity comp = ServerPlayerOf(ag);
+                    if (comp != Entity.Null && AISkillTalentHelper.TryResetAllSkills(server, comp, ag, out _)) count++;
+                }
+                Reply($"Reset perks for {count} online companion(s) (free).");
+            }
+            else
+            {
+                Reply(AISkillTalentHelper.AutoAllocateParty(server, out _));
+            }
+            return true;
+        }
         int order = 0;
         foreach (var a in targets)
         {
@@ -161,7 +187,9 @@ public partial class AIPlayerSpikeMod
             return;
         }
         // a held member can always be released (hold off), also after the switch file is gone (검수 F2)
-        if (AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn && !(arg == "hold" && AIAgent.Cur.Hold))
+        // Host assistant commands (mine/forage/food/fish/fishing/hud/recall) are never test-only, with or without testcmds.on
+        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks";
+        if (!hostAssistCmd && AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn && !(arg == "hold" && AIAgent.Cur.Hold))
         {
             Log($"chat command '/ai {arg}' refused: test-only commands are off (switch file {AIBody.TestSwitchPath} not present)");
             Reply($"'/ai {arg}' is a test-only command and is disabled. Commands: /ai on|off|fight|stop|recall|status");
@@ -214,6 +242,41 @@ public partial class AIPlayerSpikeMod
                 bool nextForage = fArg == "on" ? true : fArg == "off" ? false : !AICombatCommander.IsForageAssist();
                 AICombatCommander.SetForageAssist(nextForage);
                 Reply($"{AiName}: Forage Assist {(nextForage ? "ON" : "OFF")}.");
+                break;
+            }
+            case "perk":
+            case "perks":
+            {
+                // /ai [tank|fighter|mage|ranger|all] perk [auto|reset]
+                if (_stage != Stage.Walking || _serverPlayer == Entity.Null) { Reply($"{AiName} is not in the world yet ({StageText()})."); break; }
+                string pWord = parts.Length > 2 ? parts[2].ToLowerInvariant() : "auto";
+                if (pWord == "reset")
+                {
+                    AISkillTalentHelper.TryResetAllSkills(server, _serverPlayer, AIAgent.Cur, out string rMsg);
+                    Reply(rMsg);
+                }
+                else
+                {
+                    int n = AISkillTalentHelper.AutoAllocateForAgent(server, _serverPlayer, AIAgent.Cur, out _);
+                    Reply(n > 0 ? $"{AiName}: auto-perked {n} pt(s)." : $"{AiName}: no unspent perk points.");
+                }
+                break;
+            }
+            case "stack":
+            case "quickstack":
+            {
+                // /ai [tank|fighter|mage|ranger|all] stack (one-way filtered deposit into nearby chests)
+                Reply(AISmartQuickStack.QuickStackOne(server, AIAgent.Cur));
+                break;
+            }
+            case "fish":
+            case "fishing":
+            {
+                // /ai [tank|fighter|mage|ranger|all] fish [on|off]
+                string fishArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                bool nextFish = fishArg == "on" ? true : fishArg == "off" ? false : !AICombatCommander.IsFishingAssist();
+                AICombatCommander.SetFishingAssist(nextFish);
+                Reply($"{AiName}: Fish Assist {(nextFish ? "ON" : "OFF")}.");
                 break;
             }
             case "mine":
