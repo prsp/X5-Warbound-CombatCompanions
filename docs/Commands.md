@@ -1,17 +1,20 @@
 # Chat Commands
 
-คำสั่งใช้ได้จาก **Host เท่านั้น** ขณะ Host อยู่ในโลกที่ตัวเองเป็นผู้เปิด หากเข้าร่วมโลกของผู้อื่น คำสั่งจะไม่ถูกดักและส่งต่อเป็นแชตปกติ
+คำสั่ง `/ai` ใช้ได้จาก **Host เท่านั้น** ขณะ Host อยู่ในโลกที่ตัวเองเป็นผู้เปิด หากเข้าร่วมโลกของผู้อื่น คำสั่งจะไม่ถูกดักและปล่อยเป็นแชตปกติ
 
-## รูปแบบคำสั่ง
+## รูปแบบคำสั่งหลัก
 
 ```text
 /ai [tank|fighter|mage|ranger|all] on|off|fight|stop|recall|status
-/ai [tank|fighter|mage|ranger] mine [on|off]
-/ai [tank|fighter|mage|ranger] forage|food [on|off]
+/ai [tank|fighter|mage|ranger|all] mine [on|off]
+/ai [tank|fighter|mage|ranger|all] food [on|off]
+/ai [tank|fighter|mage|ranger|all] fish [on|off]
+/ai [tank|fighter|mage|ranger|all] stack
+/ai [tank|fighter|mage|ranger|all] perk [auto|reset]
 /ai hud [on|off]
 ```
 
-ชื่อสมาชิกใช้ได้ทั้ง Role Name และ ID:
+สมาชิกใช้ Role Name หรือ Selector ID:
 
 | Role | Selector ID |
 |---|---|
@@ -21,38 +24,63 @@
 | Ranger | `ranger` / `grok` |
 | ทุกคน | `all` |
 
+หากไม่ระบุสมาชิก คำสั่งจะใช้ Default Agent: Tank/Claude เมื่ออยู่ในโลก มิฉะนั้นเลือกสมาชิกตัวแรกที่อยู่ในโลก; ถ้าไม่มีใคร Online จะ fallback เป็น Tank/Claude
+
 ## คำสั่งที่รองรับ
 
 | คำสั่ง | การทำงาน |
 |---|---|
-| `/ai` | แสดงสถานะสมาชิกทั้งหมด |
-| `/ai <member> on` | เปิดใช้งาน Companion |
-| `/ai <member> off` | ปิด Companion |
+| `/ai` หรือ `/ai status` | แสดงสถานะสมาชิกทั้งหมด |
+| `/ai <member> on` | Spawn / เปิดใช้งาน Companion |
+| `/ai <member> off` | Dismiss Companion |
 | `/ai all on` | เปิดใช้งานสมาชิกทั้งหมด |
 | `/ai all off` | ปิดสมาชิกทั้งหมด |
-| `/ai <member> fight` | เปิด Combat Assist: ติดตาม Host และต่อสู้กับศัตรู |
+| `/ai <member> fight` | เปิด Combat Assist: ติดตาม Host และต่อสู้ |
 | `/ai <member> stop` | หยุดและเข้าสู่ Idle; ใช้ `fight` เพื่อกลับมาติดตาม |
-| `/ai recall` | เรียก Companion ที่ Online กลับหา Host |
+| `/ai recall` | เรียก Companion ที่ Online ทุกตัวกลับหา Host |
 | `/ai <member> status` | แสดงสถานะสมาชิกที่ระบุ |
-| `/ai status` | แสดงสถานะสมาชิกทั้งหมด |
-| `/ai <member> mine` | สลับ Mining Assist |
-| `/ai <member> mine on` / `off` | เปิด/ปิด Mining Assist |
-| `/ai <member> forage` | สลับ Forage Assist |
-| `/ai <member> forage on` / `off` | เปิด/ปิด Forage Assist |
-| `/ai <member> food` | Alias ของ `forage` |
-| `/ai hud` | สลับการแสดง HUD |
-| `/ai hud on` / `off` | เปิด/ปิด HUD |
+| `/ai <member> mine [on|off]` | เปิด/ปิด หรือสลับ Mining Assist |
+| `/ai <member> food [on|off]` | เปิด/ปิด หรือสลับ Food / Forage Assist |
+| `/ai <member> fish [on|off]` | เปิด/ปิด หรือสลับ Fishing Assist |
+| `/ai <member> stack` | Smart Quick Stack สำหรับ Companion ที่เลือก |
+| `/ai all stack` | เรียก Quick Stack operation สำหรับทั้งปาร์ตี้ |
+| `/ai <member> perk auto` | จัดสรรแต้ม Talent อัตโนมัติให้ Companion ที่เลือก |
+| `/ai <member> perk reset` | Reset แต้ม Talent ทั้งหมดของ Companion ที่เลือกโดยไม่เสียเหรียญ |
+| `/ai all perk auto` | Auto-Perk ให้สมาชิกที่ Online ทั้งปาร์ตี้ |
+| `/ai all perk reset` | Reset แต้ม Talent ของสมาชิกที่ Online ทั้งปาร์ตี้โดยไม่เสียเหรียญ |
+| `/ai hud [on|off]` | สลับ/กำหนดการแสดง HUD bar |
 
-หากไม่ระบุสมาชิก คำสั่งที่ต้องใช้สมาชิกจะเลือก Default Agent (Tank/Claude เป็นตัวเลือกแรก และจะใช้สมาชิกที่อยู่ในโลกตามกฎของ Source)
+### Aliases และพฤติกรรมเพิ่มเติม
 
-## คำสั่งที่ยังไม่รองรับ
+- `food` เป็น alias ของ `forage`
+- `fish` มี alias `fishing`
+- `stack` มี alias `quickstack`
+- `perk` มี alias `perks`
+- `fight` มี aliases `follow`, `combat`, `assist`
+- `recall` มี alias `tp`
+- คำสั่งที่ระบุ `all` จะส่งไปยังสมาชิกที่ Online สำหรับคำสั่งที่ต้องทำงานกับตัวละคร; `on/off` ใช้จัดการสมาชิกทั้งหมด
+- `/ai all stack` และ `/ai all perk` มีเส้นทางประมวลผลแบบ party-level
+- `/ai hud` เป็นการตั้งค่าระดับ HUD ของผู้เล่น ไม่ใช่คำสั่งราย Companion
 
-| คำสั่ง/ฟังก์ชัน | สถานะ |
-|---|---|
-| `/ai fish` | ยังไม่มี Fishing Assist |
-| `/ai fishing` | ยังไม่มี Fishing Assist |
-| `/ai all mine` / `food` / `fish` | ยังไม่มี Master Assist command |
-| `/ai dismiss all` | ไม่มีคำสั่งนี้ใน Dispatcher ปัจจุบัน |
-| `/ai reset hud` | ยังไม่มีคำสั่งนี้ |
+## ตัวอย่าง
 
-คำสั่งทดสอบ/วินิจฉัยบางรายการถูกจำกัดด้วย test switch และไม่ถือเป็นคำสั่งผู้เล่นทั่วไป จึงไม่รวมไว้ในตารางคำสั่งหลัก
+```text
+/ai tank fish on
+/ai all fish on
+/ai ranger food on
+/ai mage perk auto
+/ai all perk auto
+/ai all perk reset
+/ai fighter stack
+/ai all stack
+/ai all fight
+/ai hud off
+```
+
+## Planned / ไม่ใช่คำสั่งที่มีใน Dispatcher
+
+- Radial Command Wheel
+- Tactical Stances
+- คำสั่งใหม่ที่ต้องพึ่งระบบ Multi-language `AILoc.cs`
+
+คำสั่งทดสอบ/วินิจฉัยบางรายการใน Dispatcher ถูกจำกัดด้วย Test Switch และไม่ใช่คำสั่งผู้เล่นทั่วไป จึงไม่รวมไว้ในรายการคำสั่งหลัก
