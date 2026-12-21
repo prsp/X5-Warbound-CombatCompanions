@@ -1,44 +1,59 @@
 # X5 Warbound – Friendly AI Players (Core Keeper Mod)
 
-Standalone, offline-first friendly AI companion mod for **Core Keeper 1.3.1.3** (Steam Workshop-safe build, **no Skip Safety Checks required**).
+Standalone, offline-first friendly AI companion mod for **Core Keeper 1.3.1.3**. The published Workshop configuration is **Steam Workshop-safe** and does not require enabling **Skip Safety Checks**.
 
-Drops up to **4 AI companions** (`Tank`, `Fighter`, `Mage`, `Ranger`) into your hosted world as local Netcode thin-client players with independent inventories, equipment grids, skills, and combat AI.
+Deploys up to **4 AI companions** — `Tank`, `Fighter`, `Mage`, and `Ranger` — in the hosted world, each with independent character data, inventory, equipment, skills, and combat behavior.
 
 ## Wiki
 
 | Guide | Description |
 |---|---|
-| [Quick Start & HUD](docs/Quick-Start-and-HUD.md) | Getting started, Companion HUD, saved settings, and planned Party Settings |
-| [Fishing Assist](docs/Fishing-Assist.md) | Fishing Assist design and implementation status |
-| [Chat Commands](docs/Commands.md) | Host chat commands and aliases |
-| [Compatibility & Safety](docs/Compatibility-and-Safety.md) | Workshop safety requirements, integration guardrails, and planned Quick Stack |
+| [Quick Start & HUD](docs/Quick-Start-and-HUD.md) | Companion HUD, Skills/Talent Trees, Party Settings (Cfg), and inventory controls |
+| [Fishing Assist](docs/Fishing-Assist.md) | Host-stance Fishing Assist, Fish ON behavior, and safeguards |
+| [Chat Commands](docs/Commands.md) | Host-only chat commands, selectors, aliases, and batch targets |
+| [Compatibility & Safety](docs/Compatibility-and-Safety.md) | Workshop safety, X5MultiPet boundaries, Quick Stack filters, and release checks |
 
-> **Documentation status:** The Wiki distinguishes implemented behavior from planned or not-yet-implemented features. In particular, Party Settings (Cfg), Fishing Assist, and Smart Filtered Quick Stack are not documented as released features unless their implementation is present in the current source.
+## Implemented Features
 
-## Features
+- **Party · Settings (Cfg):** master Mine/Food/Fish toggles, per-companion matrix, Quick Stack All, Auto-Perk All, and party batch actions.
+- **Interactive Real Skill Talent Trees:** all 12 vanilla skill trees, 8 nodes per tree, manual allocation, free reset, role-based Auto-Perk, and per-world/per-companion persistence.
+- **Summon Tome Auto-Cast & Swap-Back:** detects summoning weapons, casts while combat conditions allow, respects the actual minion cap, and restores a tome pulled from the bag to its original slot.
+- **Smart Filtered Quick Stack & Manual Slot Lock:** one-way deposit from companion backpacks into nearby matching chests, protected-item filters, shared capacity planning, and persistent per-companion slot locks.
+- **Fishing Assist (Fish ON):** companions mirror the Host's fishing stance, reserve separate fishing positions, and yield to combat and higher-priority actions.
+- **Mining / Food Assist:** per-companion Mine and Food/Forage toggles.
+- **DURABILITY-LOCK:** prevents protected equipment and hotbar tools from losing durability; this is not an auto-repair feature.
+- **X5MultiPet coexistence:** Warbound keeps its UI separate and respects the reserved inventory range `[27, 30)`.
 
-- **Steam Workshop-safe (`skipSafetyChecks=False`)**: No `System.Reflection` or `HarmonyLib.Harmony` runtime references; uses declarative `[HarmonyPatch]` and safe managed shims (`WarboundShims.cs`).
-- **Per-world persistence via `PlayerPrefs`**: Companion character data, inventories, skills, starter weapon markers, and enabled world members persist across game restarts.
-- **Mining / Forage Assist**: Host commands can toggle mining and forage assistance per companion.
-- **Mage / Ranged Mana Support**: Staff weapons (`ConsumesManaCD`) are supported as ranged candidates with `ManaCD` checks and automatic mana-recovery swap-back; `MiningPick` / `Sledge` are kept as fallback only.
-- **Host-side Connect Notice Rewrite**: Rewrites the host-side `<Host> connected.` notice to the AI companion's name on spawn.
-- **Tab-Only Draggable HUD**: Separate companion information panel; compatible with `X5MultiPet` (separate UI).
-
-## Chat Commands (Host only)
+## Host Chat Commands
 
 ```text
 /ai [tank|fighter|mage|ranger|all] on|off|fight|stop|recall|status
-/ai [tank|fighter|mage|ranger] mine [on|off]
-/ai [tank|fighter|mage|ranger] forage|food [on|off]
+/ai [tank|fighter|mage|ranger|all] mine [on|off]
+/ai [tank|fighter|mage|ranger|all] food [on|off]
+/ai [tank|fighter|mage|ranger|all] fish [on|off]
+/ai [tank|fighter|mage|ranger|all] stack
+/ai [tank|fighter|mage|ranger|all] perk [auto|reset]
 /ai hud [on|off]
 ```
 
-See [Commands](docs/Commands.md) for details and unsupported/planned commands.
+`food` is an alias for Forage Assist. `stack` deposits from the selected companion; `/ai all stack` runs the party Quick Stack operation. `/ai all perk auto|reset` applies the party-wide perk action.
 
-## Build Notes
+See [Chat Commands](docs/Commands.md) for the exact behavior and examples.
 
-- Compiled and verified with Unity Roslyn `csc.dll` (`EXIT: 0 | ERRORS: 0`).
-- IL verified with `Mono.Cecil` (only `System.Reflection.DefaultMemberAttribute` and declarative `HarmonyLib.HarmonyPatch`).
+## Planned Features
+
+The following remain future work and are **not described as implemented** in the current source:
+
+- Radial Command Wheel
+- Tactical Stances
+- Multi-language localization through `AILoc.cs`
+
+## Workshop Safety & Build Notes
+
+- Published Workshop asset: `skipSafetyChecks: 0` and `requiredOn: 0`.
+- **0 runtime Reflection** and **0 runtime Harmony instance/API use** are the intended verified build constraints. Patches are declared with `[HarmonyPatch]` attributes for loader discovery; this does not mean the mod has no declarative Harmony patch declarations.
+- The repository's build notes record successful Roslyn compilation and IL verification. Re-check the actual packaged assembly and Workshop asset for every release.
+- Host-only command handling; companion participation and assist preferences are stored locally through `PlayerPrefs`.
 
 ## Credits & License
 
