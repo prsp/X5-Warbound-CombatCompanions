@@ -1,6 +1,6 @@
 # Fishing Assist
 
-> <badge>Not Implemented</badge> ระบบ Fishing Assist / `Fish ON` ยังไม่พบใน Source ปัจจุบันของ branch `main` เอกสารส่วนนี้จึงบันทึกสเปกที่วางแผนไว้ ไม่ใช่คู่มือเปิดใช้งานฟีเจอร์ที่มีอยู่แล้ว
+> **สถานะ: Not Implemented** — ระบบ Fishing Assist / `Fish ON` ยังไม่พบใน Source ปัจจุบันของ branch `main` เอกสารส่วนนี้จึงบันทึกสเปกที่วางแผนไว้ ไม่ใช่คู่มือเปิดใช้งานฟีเจอร์ที่มีอยู่แล้ว
 
 ## แนวคิด: Stance-Mimicking
 
