@@ -1,7 +1,5 @@
 # Fishing Assist
 
-<badge-placeholder />
-
 **สถานะ: Implemented** — Fishing Assist (`Fish ON`) มี implementation ใน Source ปัจจุบันของ branch `main` และเปิด/ปิดแยกต่อ Companion ได้
 
 ## เปิดใช้งาน
