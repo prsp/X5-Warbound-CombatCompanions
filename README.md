@@ -52,6 +52,14 @@ The skill perk description panel is expanded to approximately **2.4× its previo
 
 See [Chat Commands](docs/Commands.md) for the exact behavior and examples.
 
+## Living Party — Party Banter & X5 AI Chatter
+
+Companions react to world and party events with role-based dialogue, overhead speech bubbles, and occasional two-companion reply chains. The event set includes joining, hunger, combat and boss phases, low Host HP, revive, mining, fishing, foraging, Quick Stack, mounts, and Hookshot.
+
+**X5 AI Chatter** lets the Host teach custom question/reply rules in Cfg → Teach, direct rules to a role or the whole party, preview replies, and exchange rule packs through the clipboard. Custom rules are saved locally; no external AI API is required.
+
+See [Party Banter & X5 AI Chatter](docs/Party-Banter-and-X5-Chatter.md), [Quick Start & HUD](docs/Quick-Start-and-HUD.md), and [Chat Commands](docs/Commands.md).
+
 ## Planned Features
 
 The following remain future work and are **not described as implemented** in the current source:
