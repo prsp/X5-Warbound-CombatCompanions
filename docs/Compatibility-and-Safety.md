@@ -46,6 +46,22 @@ Localization เป็น display layer เท่านั้น ไม่เป
 - Mine / Food / Fish assist preferences และ Manual Slot Lock ถูกเก็บใน Local `PlayerPrefs` แยกตาม Companion ID
 - Talent tree data แยกตาม World ID และชื่อ Companion และซิงก์กลับ CharacterData
 
+## Party Banter & X5 AI Chatter
+
+The current source includes two local conversation systems:
+
+- **Party Banter** uses event-driven dialogue pools for spawn greeting, idle/exploration, hunger, combat engage/swarm, boss engage/low HP, near-death, revive, mining, fishing, foraging, Quick Stack, mount, and Hookshot.
+- Normal global speech cooldown is **15 seconds**; urgent speech uses **6 seconds**. Event-specific chance/cooldown values are supplied by each event. World-state scans are throttled to **1 Hz per agent**.
+- A companion-to-companion reply has a **45%** chance when enabled for that event, with a **2.3–3.2 second** delay and one pending party reply at a time.
+- Overhead bubbles use role colors, remain visible for about **3.8 seconds**, and fade during the final **0.5 seconds**.
+- **X5 AI Chatter** processes normal Host chat, has a **2-second** response cooldown, queues a reply after **0.65–1.15 seconds**, and holds one pending response at a time.
+- Taught Chatter rules are stored locally in PlayerPrefs as JSON (maximum **200** rules). Clipboard sharing serializes the rule data with the X5CHAT1: prefix.
+- Chat ON/OFF is shared by Party Banter and X5 AI Chatter. Disabling it clears the pending party-banter reply.
+
+No external AI API or hosted chatbot is used. Custom taught replies are player-authored text and are not automatically translated. The implementation uses local dialogue/rule matching and variable substitution.
+
+See [Party Banter & X5 AI Chatter](Party-Banter-and-X5-Chatter.md) for the full behavior and [Chat Commands](Commands.md) for syntax.
+
 ## X5MultiPet Integration Boundary
 
 ช่วงช่อง `[27, 30)` เป็นพื้นที่สงวนของ X5MultiPet:
