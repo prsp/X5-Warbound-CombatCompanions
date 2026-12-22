@@ -21,6 +21,25 @@ Build constraint ที่โปรเจกต์ระบุและต้อ
 
 README ของ Repository ระบุว่ามีการ compile ด้วย Roslyn และตรวจ IL ด้วย Mono.Cecil; ก่อนเผยแพร่ทุกครั้งควรตรวจ assembly ที่จะอัปโหลดจริงอีกครั้ง อย่าใช้เพียงข้อความใน README เป็นหลักฐานแทนไฟล์ Release
 
+## Worldwide Localization
+
+Source ปัจจุบันมีระบบแสดงผล **14 ภาษา + Auto รวม 15 โหมด**:
+
+- English (EN), Thai (TH), Simplified Chinese (ZH-CN), Traditional Chinese (ZH-TW)
+- Japanese (JA), Korean (KO), Russian (RU), German (DE)
+- French (FR), Italian (IT), Brazilian Portuguese (PT-BR), Spanish (ES)
+- Polish (PL), Ukrainian (UK), and Auto
+
+ไม่มีความจำเป็นต้องติดตั้ง language pack หรือ DLC แยกต่างหาก
+
+- Auto พยายามตรวจภาษาจาก Core Keeper / I2.Loc ก่อน
+- หากตรวจไม่ได้ จะ fallback ไปยังภาษาของระบบปฏิบัติการ และใช้ English เป็น fallback สุดท้าย
+- ตัวเลือกภาษาอยู่ที่แถบหัวหน้า Cfg: Left-Click เพื่อวนโหมดทั้ง 15; Right-Click เพื่อกลับ Auto
+- โหมดภาษาที่เลือกบันทึกใน Local `PlayerPrefs`
+- กล่องคำอธิบาย Perk ขยายความสูงประมาณ **2.4 เท่า** และรองรับข้อความหลายบรรทัด พร้อมการตัดบรรทัดที่คำนึงถึงภาษาไทยและ CJK
+
+Localization เป็น display layer เท่านั้น ไม่เปลี่ยนสตริงเกาหลีที่ใช้เป็นข้อมูลตัดสินใจภายใน AI
+
 ## Host-only & Local Persistence
 
 - Chat command dispatcher ทำงานเฉพาะ Host ในโลกที่ Host เป็นผู้เปิด
@@ -89,14 +108,14 @@ Smart Quick Stack เป็นการฝากทางเดียวจา�
 3. ห้ามแก้ `playerInventoryUI`
 4. ห้ามอ่าน/เขียน/ย้าย/สงวน X5MultiPet slots `[27, 30)`
 5. ต้องรักษา DURABILITY-LOCK เมื่อมีการ Equip, Swap, Move หรือฝากไอเทม
+6. Localization ต้องจำกัดอยู่ที่ display layer; ห้ามเปลี่ยนสตริงเกาหลีหลังบ้านที่ใช้กับ AI logic
 
 ## Planned Features
 
-ยังเป็นงานในอนาคต ไม่ใช่ Implementation ปัจจุบัน:
+ยังไม่ใช่ฟีเจอร์ใน Source ปัจจุบัน:
 
 - Radial Command Wheel
 - Tactical Stances
-- Multi-language localization ผ่าน `AILoc.cs`
 
 ## Release Checklist
 
@@ -108,4 +127,6 @@ Smart Quick Stack เป็นการฝากทางเดียวจา�
 - [ ] ทดสอบเปิดร่วมกับ X5MultiPet
 - [ ] ทดสอบ Fish / Food / Mine พร้อมกันและระหว่าง Combat
 - [ ] ทดสอบ Talent save หลัง Dismiss / Spawn และเข้าโลกใหม่
+- [ ] ทดสอบภาษา Auto และภาษา override ทั้ง 14 ภาษา รวมถึงการวนโหมดจาก Cfg
+- [ ] ทดสอบข้อความ Perk หลายบรรทัด โดยเฉพาะภาษาไทยและ CJK
 - [ ] ทดสอบใน Core Keeper 1.3.1.3
