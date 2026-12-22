@@ -6,29 +6,11 @@ Deploys up to **4 AI companions** — `Tank`, `Fighter`, `Mage`, and `Ranger` �
 
 ## Worldwide Localization
 
-**14 built-in languages + Auto (15 modes)** are included. No separate language packs or DLC are required.
+**All-in-one 14-language localization + Auto (15 modes)** is built in, with no separate language packs or DLC. Full UI and game-term translation covers English, Thai, Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, French, Italian, Brazilian Portuguese, Spanish, Polish, and Ukrainian.
 
-| Code | Language |
-|---|---|
-| EN | English |
-| TH | Thai |
-| ZH-CN | Simplified Chinese |
-| ZH-TW | Traditional Chinese |
-| JA | Japanese |
-| KO | Korean |
-| RU | Russian |
-| DE | German |
-| FR | French |
-| IT | Italian |
-| PT-BR | Brazilian Portuguese |
-| ES | Spanish |
-| PL | Polish |
-| UK | Ukrainian |
-| Auto | Detect from the game's language, then use the operating-system language as fallback |
+The language setting automatically syncs with Core Keeper's selected language in real time, with the operating-system language as fallback. In the **Cfg header**, Left-Click the language control to cycle through all 15 modes; Right-Click resets it to **Auto**.
 
-In the **Cfg header**, Left-Click the language control to cycle through all 15 modes. Right-Click resets it to **Auto**. The selected mode is saved locally.
-
-The perk-description panel is expanded to approximately **2.4× its previous height** and supports multi-line wrapping designed for Thai and CJK text.
+The skill perk description panel is expanded to approximately **2.4× its previous height**, with multi-line wrapping designed for Thai and CJK text. Dynamic bonus-value formatting keeps current and next-rank values readable without cutting off long descriptions.
 
 ## Wiki
 
@@ -45,7 +27,7 @@ The perk-description panel is expanded to approximately **2.4× its previous hei
 
 - **Party · Settings (Cfg):** master Mine/Food/Fish toggles, per-companion matrix, Quick Stack All, Auto-Perk All, party batch actions, and language selection.
 - **Worldwide Localization:** 14 built-in languages plus Auto; no separate language packs or DLC required.
-- **Multi-line Perk Descriptions:** expanded description area with Thai/CJK-safe wrapping.
+- **Expanded Multi-line Perk Descriptions:** approximately 2.4× taller, Thai/CJK-safe wrapping, and dynamic current/next-rank bonus-value formatting.
 - **Interactive Real Skill Talent Trees:** all 12 vanilla skill trees, 8 nodes per tree, manual allocation, free reset, role-based Auto-Perk, and per-world/per-companion persistence.
 - **Summon Tome Auto-Cast & Swap-Back:** detects summoning weapons, casts while combat conditions allow, respects the actual minion cap, and restores a tome pulled from the bag to its original slot.
 - **Smart Filtered Quick Stack & Manual Slot Lock:** one-way deposit from companion backpacks into nearby matching chests, protected-item filters, shared capacity planning, and persistent per-companion slot locks.
