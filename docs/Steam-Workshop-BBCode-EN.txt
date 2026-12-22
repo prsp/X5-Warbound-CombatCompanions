@@ -1,0 +1,50 @@
+[h1]X5 Warbound – Friendly AI Players[/h1]
+[b]Your solo world just got a full party.[/b]
+
+Still mining and getting wrecked by bosses alone? X5 Warbound brings up to four friendly AI players — [b]Tank, Fighter, Mage, and Ranger[/b] — into your hosted Core Keeper world.
+
+[b]100% local. Offline-first. No external AI Bridge, Node.js, or API keys.[/b]
+
+[h2]🌍 NEW: Worldwide Localization[/h2]
+[list]
+[*][b]14 built-in languages + Auto (15 modes):[/b] EN, TH, ZH-CN, ZH-TW, JA, KO, RU, DE, FR, IT, PT-BR, ES, PL, UK.
+[*]No separate language packs or DLC required.
+[*][b]Cfg language switcher:[/b] Left-Click to cycle through all 15 modes; Right-Click to reset to Auto.
+[*][b]Auto mode:[/b] Detects the game's language first, then the operating-system language, with English as the final fallback.
+[*][b]Expanded perk descriptions:[/b] approximately 2.4x taller, multi-line display with Thai/CJK-safe wrapping.
+[/list]
+
+[h2]⚔️ Your AI Party[/h2]
+[list]
+[*][b]Tank[/b] — frontline companion.
+[*][b]Fighter[/b] — close-range combat support.
+[*][b]Mage[/b] — mana-based ranged combat with backup weapon fallback.
+[*][b]Ranger[/b] — ranged combat support.
+[/list]
+Each companion has independent character data, skills, equipment, and inventory.
+
+[h2]✨ Key Features[/h2]
+[list]
+[*][b]CombatAssist:[/b] follows the Host, engages nearby enemies and bosses, dodges, and uses food/healing.
+[*][b]Mage & Mana Fallback:[/b] uses mana weapons from its own bag/hotbar and switches to backup weapons or tools while mana recovers.
+[*][b]Formation & Idle Wander:[/b] spreads companions around the Host to reduce overlap.
+[*][b]Auto-Teleport & Recall:[/b] returns companions that fall more than 30 tiles behind; includes Recall controls and /ai recall.
+[*][b]Vehicle Escort:[/b] companions flank your Boat, Minecart, Vehicle, or Mount.
+[*][b]Draggable Companion UI:[/b] press Tab to access the companion bar; drag the "::" grip to move it and right-click the grip to reset its position.
+[*][b]Anti-Decay DURABILITY-LOCK:[/b] protects tracked equipped and hotbar gear from durability loss; it does not repair already-damaged items.
+[*][b]X5MultiPet compatibility:[/b] separate UI and inventory boundaries; does not use the reserved extra-pet slots.
+[/list]
+
+[h2]⌨️ Host Chat Command[/h2]
+[code]/ai [tank|fighter|mage|ranger|all] on|off|fight|stop|recall|status[/code]
+
+[h2]🛡️ Workshop & Privacy[/h2]
+[list]
+[*]Works with [b]Skip Safety Checks OFF[/b].
+[*]Host-only mod configuration: [code]requiredOn: 0[/code].
+[*]Companion data is stored locally per world in PlayerPrefs; it is not synced across PCs through Steam Cloud.
+[*]No external AI service, API key, or Node.js runtime is required.
+[/list]
+
+[h2]Credits[/h2]
+Adapted from Core Keeper AI Companions by Luminous-Moa (MIT License). Includes embedded Galmuri9 font data under SIL Open Font License 1.1. Unofficial community mod built with Pugstorm's Core Keeper ModSDK.
