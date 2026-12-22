@@ -3,12 +3,12 @@ Still mining and getting wrecked by bosses all by yourself in Core Keeper? Frien
 
 X5 Warbound drops up to 4 friendly AI players (Tank, Fighter, Mage, Ranger) straight into your hosted world to fight alongside you — running locally with NO external AI Bridge, NO Node.js, and NO API keys required.
 
-[NEW — WORLDWIDE LOCALIZATION]
-- Built-in 14 languages + Auto (15 modes): EN, TH, ZH-CN, ZH-TW, JA, KO, RU, DE, FR, IT, PT-BR, ES, PL, UK.
-- No separate language packs or DLC required.
-- Cfg header language switcher: Left-Click to cycle through all 15 modes; Right-Click to reset to Auto.
-- Auto detects the game's language first, then falls back to the operating-system language, with English as the final fallback.
-- Expanded multi-line perk description box (approximately 2.4x taller) with Thai/CJK-safe wrapping.
+[UPDATE — WORLDWIDE 14-LANGUAGE SUPPORT + EXPANDED MULTI-LINE PERK DESCRIPTIONS]
+- All-in-one localization with no separate language packs or DLC: full UI and game-term translation for EN, TH, ZH-CN, ZH-TW, JA, KO, RU, DE, FR, IT, PT-BR, ES, PL, and UK.
+- Smart Auto-Detection: syncs with your Core Keeper language setting in real time, with operating-system language fallback.
+- Quick language switch: Cfg header button — Left-Click to cycle through all 15 modes; Right-Click to reset to Auto.
+- Expanded Skill Perk description box: approximately 2.4x taller, with multi-line Thai/CJK-safe wrapping and dynamic bonus-value formatting for clear current/next-rank values.
+- Steam Workshop-safe: verified with Skip Safety Checks OFF (0 errors, 0 runtime Reflection / Harmony).
 
 IMPORTANT:
 - Steam Workshop-safe build: Works with Skip Safety Checks OFF (default mod security enabled).
@@ -50,12 +50,12 @@ FAQ:
 
 X5 Warbound เรียกเพื่อนร่วมปาร์ตี้ AI สูงสุด 4 ตัว (Tank, Fighter, Mage, Ranger) เข้ามาช่วยลุยในโลกแบบออฟไลน์ในเครื่องได้เลย ไม่ต้องลง Node.js ไม่ต้องต่อ AI Bridge และไม่ต้องใช้ API Key
 
-[อัปเดตใหม่ — รองรับ 14 ภาษา + Auto]
-- มีภาษาในตัว 14 ภาษา + Auto รวม 15 โหมด: EN, TH, ZH-CN, ZH-TW, JA, KO, RU, DE, FR, IT, PT-BR, ES, PL และ UK
-- ไม่ต้องติดตั้ง Language Pack หรือ DLC เพิ่ม
-- ตัวเลือกภาษาอยู่ที่แถบหัวหน้า Cfg: คลิกซ้ายเพื่อวนเลือกทั้ง 15 โหมด คลิกขวาเพื่อกลับ Auto
-- Auto ตรวจภาษาของเกมก่อน หากตรวจไม่ได้จะใช้ภาษาของระบบปฏิบัติการ และ fallback สุดท้ายเป็น English
-- กล่องคำอธิบาย Perk สูงขึ้นประมาณ 2.4 เท่า รองรับข้อความหลายบรรทัด พร้อมการตัดบรรทัดที่รองรับภาษาไทยและ CJK
+[อัปเดต — รองรับ 14 ภาษา + ขยายคำอธิบาย Perk หลายบรรทัด]
+- ระบบแปลภาษาในตัวเดียว ไม่ต้องโหลด Language Pack หรือ DLC แยก: แปลครบทั้ง UI และคำศัพท์ในเกม รองรับ EN, TH, ZH-CN, ZH-TW, JA, KO, RU, DE, FR, IT, PT-BR, ES, PL และ UK
+- Auto-Detection อัจฉริยะ: ซิงก์ตามภาษาที่ตั้งไว้ใน Core Keeper แบบ real time พร้อมใช้ภาษาของระบบปฏิบัติการเป็น fallback
+- ปุ่มสลับภาษาในหัวหน้าต่าง Cfg: คลิกซ้ายเพื่อวนเลือกทั้ง 15 โหมด คลิกขวาเพื่อรีเซ็ตกลับ Auto
+- ขยายกล่องคำอธิบาย Skill Perk: สูงขึ้นประมาณ 2.4 เท่า รองรับหลายบรรทัดและการตัดคำที่เหมาะกับภาษาไทย/CJK พร้อมจัดรูปแบบค่าโบนัสปัจจุบันและขั้นถัดไปให้อ่านง่าย
+- ปลอดภัยสำหรับ Steam Workshop: ตรวจสอบแล้วเมื่อปิด Skip Safety Checks (0 errors, 0 runtime Reflection / Harmony)
 
 ข้อควรรู้สำคัญ:
 - บิลด์ Steam Workshop-safe: ใช้งานได้โดยไม่ต้องเปิด Skip Safety Checks
