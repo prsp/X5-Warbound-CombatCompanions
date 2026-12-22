@@ -433,6 +433,7 @@ internal static class AISmartQuickStack
 
         AIPlayerSpikeMod.Log($"QUICKSTACK-SMART [All]: deposited {totalSlots} slots ({totalItems} items) into {touched.Count} chest(s); kept {totalKept} protected/locked slots.");
         if (totalSlots == 0) return "Nothing stackable matched nearby chests.";
+        AIBanter.NotifyQuickStackDone(AIPlayerSpikeMod.DefaultAgent(), totalSlots);
         return $"Stacked {totalSlots} slot(s) into {touched.Count} chest(s)!";
     }
 }

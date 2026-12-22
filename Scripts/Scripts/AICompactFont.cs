@@ -9,6 +9,7 @@ internal static class AICompactFont
 {
     private static GUIStyle _style;
     private static GUIStyle _wrapStyle;
+    private static GUIStyle _textFieldStyle;
     private static Font _dynamicFont;
     private static bool _dynamicFontTried;
     private static readonly List<PugText> _empty = new List<PugText>();
@@ -24,6 +25,7 @@ internal static class AICompactFont
     {
         _style = null;
         _wrapStyle = null;
+        _textFieldStyle = null;
         if (_dynamicFont != null) { Object.Destroy(_dynamicFont); _dynamicFont = null; }
         _dynamicFontTried = false;
     }
@@ -46,7 +48,7 @@ internal static class AICompactFont
                         "Tahoma", "Leelawadee UI",
                         "Microsoft YaHei UI", "Microsoft JhengHei UI",
                         "Yu Gothic UI", "Meiryo", "Malgun Gothic",
-                        "Segoe UI", "PingFang SC", "Hiragino Sans", "Thonburi",
+                        "Segoe UI", "Segoe UI Symbol", "PingFang SC", "Hiragino Sans", "Thonburi",
                         "Noto Sans Thai", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR",
                         "Arial"
                     }, 12);
@@ -181,5 +183,62 @@ internal static class AICompactFont
         style.normal.textColor = color;
         GUI.Label(rect, wrapped, style);
         style.normal.textColor = old;
+    }
+
+    internal static void MeasureWrapped(string text, float maxInnerWidth, out string wrappedText, out float boxInnerW, out float boxInnerH)
+    {
+        wrappedText = text ?? "";
+        boxInnerW = Mathf.Min(maxInnerWidth, 60f);
+        boxInnerH = 18f;
+        if (string.IsNullOrEmpty(text)) return;
+
+        GUIStyle style = EnsureWrapStyle();
+        if (style == null)
+        {
+            boxInnerW = Mathf.Clamp(text.Length * 7f, 48f, maxInnerWidth);
+            boxInnerH = 22f;
+            return;
+        }
+
+        wrappedText = WrapMultiLangSafe(text, Mathf.Max(40f, maxInnerWidth));
+        string[] lines = wrappedText.Split('\n');
+        float maxLineW = 0f;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            float lw = TextWidth(lines[i]);
+            if (lw > maxLineW) maxLineW = lw;
+        }
+        boxInnerW = Mathf.Clamp(maxLineW + 4f, 44f, maxInnerWidth);
+        float calcH = style.CalcHeight(new GUIContent(wrappedText), boxInnerW);
+        float lineH = Mathf.Max(style.lineHeight, style.fontSize + 4f);
+        boxInnerH = Mathf.Max(calcH, lines.Length * lineH + 4f);
+    }
+
+    internal static string DrawTextField(Rect rect, string text, string controlName)
+    {
+        EnsureStyle();
+        if (_textFieldStyle == null && Event.current != null)
+        {
+            _textFieldStyle = new GUIStyle(GUI.skin.textField)
+            {
+                font = _dynamicFont,
+                fontSize = 12,
+                alignment = TextAnchor.MiddleLeft,
+                clipping = TextClipping.Clip,
+                padding = new RectOffset(4, 4, 1, 1),
+                richText = false,
+                wordWrap = false
+            };
+            _textFieldStyle.normal.textColor = Color.white;
+            _textFieldStyle.focused.textColor = Color.white;
+            _textFieldStyle.hover.textColor = Color.white;
+        }
+        else if (_textFieldStyle != null && _textFieldStyle.font == null && _dynamicFont != null)
+        {
+            _textFieldStyle.font = _dynamicFont;
+        }
+        if (!string.IsNullOrEmpty(controlName)) GUI.SetNextControlName(controlName);
+        if (_textFieldStyle == null) return GUI.TextField(rect, text ?? "");
+        return GUI.TextField(rect, text ?? "", _textFieldStyle);
     }
 }

@@ -20,7 +20,39 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private int _selectedSkillId = -1; // -1 = 12-skill overview, 0..11 = interactive 8-node talent tree
     private int _equipPage;
     private int _bagPage;
+    private bool _renaming;
+    private bool _focusRenameNext;
+    private string _renameBuffer = "";
+    private bool _customizingLook;
+    private int _vanitySlotIndex = -1;
+    private bool _teachingChatter;
+    private bool _focusTeachReplyNext;
+    private string _teachTriggerBuf = "";
+    private string _teachReplyBuf = "";
+    private int _teachScopeIdx; // 0 = all, 1..4 = Tank..Ranger
+    private int _teachListPage;
+    private int _lastTeachField = 1; // 0 = CC_TeachQ, 1 = CC_TeachA
+    private bool _focusTeachTriggerNext;
+    private AIBanter.ChatterRule _editingRule;
+    private Rect _editBtnRect;
+    private Rect _langBtnRect;
+    private Rect _teachBackRect;
+    private Rect _teachChatRect;
     private string _equipNotice = "";
+
+    private void ResetSubModes()
+    {
+        _equipSlotIndex = -1;
+        _selectedSkillId = -1;
+        _renaming = false;
+        _focusRenameNext = false;
+        _customizingLook = false;
+        _vanitySlotIndex = -1;
+        _teachingChatter = false;
+        _focusTeachReplyNext = false;
+        _focusTeachTriggerNext = false;
+        _editingRule = null;
+    }
     private float _equipNoticeUntil;
     private float _refreshAt;
     private AIInfoSnapshot _snapshot = new AIInfoSnapshot();
@@ -151,6 +183,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
     private bool SampleCapture()
     {
+        if (ShowPanel && (_renaming || (_selected == SettingsIndex && _teachingChatter))) return true;
         var mouse = Input.mousePosition;
         int scale = Layout.Scale;
         var point = new Vector2(mouse.x / scale, (Screen.height - mouse.y) / scale);
@@ -170,6 +203,19 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
     private void OnGUI()
     {
+        // Draw Overhead Speech Bubbles whenever CanDrawBase && AIBanter.IsEnabled (even when top bar is collapsed).
+        // Read-only overlay: never affects SampleCapture() mouse blocking.
+        if (CanDrawBase && AIBanter.IsEnabled && _server != null && _server.IsCreated)
+        {
+            Matrix4x4 bm = GUI.matrix;
+            int bd = GUI.depth;
+            int bScale = Layout.Scale;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(bScale, bScale, 1f));
+            GUI.depth = -15;
+            DrawSpeechBubbles(bScale);
+            GUI.depth = bd;
+            GUI.matrix = bm;
+        }
         if (!ShowTopBar) { _isDragging = false; return; }
         Matrix4x4 oldMatrix = GUI.matrix;
         int oldDepth = GUI.depth;
@@ -247,11 +293,10 @@ internal sealed class AIInfoPanel : MonoBehaviour
         {
             var ag = AIAgent.All[i];
             Rect r = new Rect(tabsX + i * (bw + 2f), bar.y + 3, bw, 22);
-            if (Button(r, ag.Name, _selected == i))
+            if (Button(r, AILoc.TruncateSafe(ag.DisplayName, 7), _selected == i))
             {
                 _selected = _selected == i ? -1 : i;
-                _equipSlotIndex = -1;
-                _selectedSkillId = -1;
+                ResetSubModes();
                 _equipPage = 0;
                 _equipNotice = "";
                 _snapshot = new AIInfoSnapshot { Status = AILoc.T("ui.loading_info") };
@@ -272,8 +317,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
         if (Button(cfgBtn, AILoc.T("ui.cfg"), _selected == SettingsIndex))
         {
             _selected = _selected == SettingsIndex ? -1 : SettingsIndex;
-            _equipSlotIndex = -1;
-            _selectedSkillId = -1;
+            ResetSubModes();
             _equipPage = 0;
             _refreshAt = 0;
         }
@@ -290,8 +334,19 @@ internal sealed class AIInfoPanel : MonoBehaviour
             return;
         }
 
-        Label(new Rect(panel.x + 10, panel.y + 6, Width - 150, 20), AILoc.F("ui.info_fmt", AIAgent.All[_selected].Name), Color.white);
-        Entity selEnt = AIPlayerSpikeMod.ServerPlayerOf(AIAgent.All[_selected]);
+        var agent = AIAgent.All[_selected];
+        string headerTitle = AIAppearanceHelper.HasCustomName(agent)
+            ? $"{agent.DisplayName} ({agent.Name})"
+            : AILoc.F("ui.info_fmt", agent.DisplayName);
+        float titleW = Mathf.Min(Width - 172f, Mathf.Max(40f, AICompactFont.TextWidth(headerTitle) + 4f));
+        Label(new Rect(panel.x + 10, panel.y + 6, titleW, 20), headerTitle, Color.white);
+        _editBtnRect = new Rect(panel.x + 12 + titleW, panel.y + 5, 24, 20);
+        if (Button(_editBtnRect, "\u270E", _renaming))
+        {
+            _renaming = !_renaming;
+            if (_renaming) { _renameBuffer = agent.DisplayName; _focusRenameNext = true; }
+        }
+        Entity selEnt = AIPlayerSpikeMod.ServerPlayerOf(agent);
         if (ReadCompanionHpValues(selEnt, out int shp, out int smax) && smax > 0)
         {
             float sratio = Mathf.Clamp01((float)shp / smax);
@@ -302,19 +357,63 @@ internal sealed class AIInfoPanel : MonoBehaviour
             DrawBorder(hBar, new Color(.48f, .35f, .20f, .9f), 1f);
             Label(new Rect(hBar.x + 6, hBar.y - 2, hBar.width - 10, 16), $"{shp}/{smax}", Color.white);
         }
-        if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; _equipSlotIndex = -1; _selectedSkillId = -1; return; }
-        if (Button(new Rect(panel.x + 8, panel.y + 29, 96, 22), AILoc.T("ui.tab_skills"), _tab == 0)) { _tab = 0; _equipSlotIndex = -1; _selectedSkillId = -1; }
-        if (Button(new Rect(panel.x + 107, panel.y + 29, 96, 22), AILoc.T("ui.tab_equip"), _tab == 1)) { _tab = 1; _equipSlotIndex = -1; _selectedSkillId = -1; _equipPage = 0; }
-        if (Button(new Rect(panel.x + 206, panel.y + 29, 96, 22), AILoc.T("ui.tab_bag"), _tab == 2)) { _tab = 2; _equipSlotIndex = -1; _selectedSkillId = -1; _bagPage = 0; }
+        if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; ResetSubModes(); return; }
+        if (Button(new Rect(panel.x + 8, panel.y + 29, 96, 22), AILoc.T("ui.tab_skills"), _tab == 0 && !_customizingLook)) { _tab = 0; ResetSubModes(); }
+        if (Button(new Rect(panel.x + 107, panel.y + 29, 96, 22), AILoc.T("ui.tab_equip"), _tab == 1 && !_customizingLook)) { _tab = 1; ResetSubModes(); _equipPage = 0; }
+        if (Button(new Rect(panel.x + 206, panel.y + 29, 96, 22), AILoc.T("ui.tab_bag"), _tab == 2 && !_customizingLook)) { _tab = 2; ResetSubModes(); _bagPage = 0; }
 
-        bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
-        Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 16), showNotice ? _equipNotice : LocalStatus(_snapshot.Status), showNotice ? new Color(.4f, 1f, .75f) : new Color(.78f, .74f, .64f));
+        if (_renaming)
+        {
+            Event ev = Event.current;
+            if (ev != null && ev.type == EventType.KeyDown)
+            {
+                if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter)
+                {
+                    AIAppearanceHelper.SetCustomName(_server, agent, _renameBuffer);
+                    ShowNotice(AILoc.F("notice.renamed_fmt", agent.DisplayName));
+                    _renaming = false;
+                    ev.Use();
+                }
+                else if (ev.keyCode == KeyCode.Escape)
+                {
+                    _renaming = false;
+                    ev.Use();
+                }
+            }
+            string nextName = AICompactFont.DrawTextField(new Rect(panel.x + 8, panel.y + 53, 182, 19), _renameBuffer, "CC_RenameField");
+            _renameBuffer = AIAppearanceHelper.TrimUtf8Safe(nextName, AIAppearanceHelper.MaxUtf8Bytes);
+            if (_focusRenameNext)
+            {
+                _focusRenameNext = false;
+                GUI.FocusControl("CC_RenameField");
+            }
+            if (Button(new Rect(panel.x + 194, panel.y + 53, 52, 19), AILoc.T("ui.save")))
+            {
+                AIAppearanceHelper.SetCustomName(_server, agent, _renameBuffer);
+                ShowNotice(AILoc.F("notice.renamed_fmt", agent.DisplayName));
+                _renaming = false;
+            }
+            if (Button(new Rect(panel.x + 249, panel.y + 53, 53, 19), AILoc.T("ui.reset")))
+            {
+                AIAppearanceHelper.ResetCustomName(_server, agent);
+                ShowNotice(AILoc.F("notice.name_reset_fmt", agent.Name));
+                _renaming = false;
+            }
+        }
+        else
+        {
+            bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
+            Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 16), showNotice ? _equipNotice : LocalStatus(_snapshot.Status), showNotice ? new Color(.4f, 1f, .75f) : new Color(.78f, .74f, .64f));
+        }
 
-        var agent = AIAgent.All[_selected];
         bool active = AIPlayerSpikeMod.IsActive(agent);
         bool joined = AIPlayerSpikeMod.IsJoined(agent);
 
-        if (_tab == 0 && joined)
+        if (_customizingLook)
+        {
+            DrawAppearanceUI(panel, agent);
+        }
+        else if (_tab == 0 && joined)
         {
             DrawSkillsUI(panel, agent);
         }
@@ -331,6 +430,11 @@ internal sealed class AIInfoPanel : MonoBehaviour
             bool showEquip = _tab == 1;
             var rows = showEquip ? _snapshot.Equipment : _snapshot.Skills;
             if (rows.Length == 0) Label(new Rect(panel.x + 10, panel.y + 84, Width - 20, 20), AILoc.T("ui.no_info"), Color.white);
+            if (Button(new Rect(panel.x + 10, panel.y + 112, 92, 22), AILoc.T("ui.style")))
+            {
+                _customizingLook = true;
+                _vanitySlotIndex = -1;
+            }
             for (int i = 0; i < rows.Length; i++)
             {
                 int column = showEquip ? 0 : i / 6, row = showEquip ? i : i % 6;
@@ -421,12 +525,18 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
     private void DrawSettingsPanel(Rect panel)
     {
+        if (_teachingChatter)
+        {
+            DrawTeachChatterPanel(panel);
+            return;
+        }
         int online = 0;
         for (int i = 0; i < AIAgent.All.Length; i++) if (AIPlayerSpikeMod.IsJoined(AIAgent.All[i])) online++;
 
         // Header: Title (8..112) | Lang Switch (114..198, L-click cycle / R-click Auto) | Online Count (201..280) | Close X (282..304)
         Label(new Rect(panel.x + 8, panel.y + 6, 104, 20), AILoc.T("ui.party_settings"), Color.white);
         Rect langRect = new Rect(panel.x + 114, panel.y + 5, 84, 20);
+        _langBtnRect = langRect;
         var lev = Event.current;
         if (lev != null && lev.type == EventType.MouseDown && lev.button == 1 && langRect.Contains(lev.mousePosition))
         {
@@ -445,8 +555,20 @@ internal sealed class AIInfoPanel : MonoBehaviour
         bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
         Label(new Rect(panel.x + 10, panel.y + 28, Width - 20, 16), showNotice ? _equipNotice : AILoc.T("ui.saved_auto"), showNotice ? MintColor : new Color(.78f, .74f, .64f));
 
-        // Section 1: Master Assist Toggles (3 x 96px at x = 8 / 107 / 206)
-        Label(new Rect(panel.x + 10, panel.y + 52, Width - 20, 16), AILoc.T("ui.master_header"), new Color(.90f, .80f, .60f));
+        // Section 1: Master Assist Toggles (3 x 96px at x = 8 / 107 / 206) + Chat & Teach buttons
+        Label(new Rect(panel.x + 10, panel.y + 52, 112, 16), AILoc.T("ui.master_header"), new Color(.90f, .80f, .60f));
+        if (Button(new Rect(panel.x + 124, panel.y + 48, 80, 20), AILoc.F("ui.teach_btn", AIBanter.GetRuleCount())))
+        {
+            _teachingChatter = true;
+            _teachListPage = 0;
+            return;
+        }
+        bool chatOn = AIBanter.IsEnabled;
+        if (Button(new Rect(panel.x + 206, panel.y + 48, 96, 20), AILoc.F("ui.chat_fmt", AILoc.T(chatOn ? "ui.state_on" : "ui.state_off")), chatOn))
+        {
+            AIBanter.SetEnabled(!chatOn);
+            ShowNotice(AIBanter.IsEnabled ? AILoc.T("notice.chat_on") : AILoc.T("notice.chat_off"));
+        }
         string mState = MasterToggleState(AIAgent_Mine, out bool mAllOn, out Color mCol);
         string fState = MasterToggleState(AIAgent_Food, out bool fAllOn, out Color fCol);
         string fiState = MasterToggleState(AIAgent_Fish, out bool fiAllOn, out Color fiCol);
@@ -484,7 +606,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
             bool foodOn = AICombatCommander.IsForageAssist(ag);
             bool fishOn = AICombatCommander.IsFishingAssist(ag);
 
-            Label(new Rect(panel.x + 8, ry + 5, 56, 18), ag.Name, joined ? MintColor : new Color(.78f, .74f, .64f));
+            Label(new Rect(panel.x + 8, ry + 5, 56, 18), AILoc.TruncateSafe(ag.DisplayName, 7), joined ? MintColor : new Color(.78f, .74f, .64f));
 
             if (Button(new Rect(panel.x + 66, ry, 44, 26), active ? AILoc.T("ui.off_short") : AILoc.T("ui.join_short"), active))
             {
@@ -784,6 +906,186 @@ internal sealed class AIInfoPanel : MonoBehaviour
     //   Left:   Helm, Chest, Legs, Lantern
     //   Center: Neck, Character box (rows 1-2), Hand
     //   Right:  Ring 1, Ring 2, Offhand, Bag
+    // Appearance customizer + 3 Vanity slots (fits cleanly inside y+74..356)
+    private void DrawAppearanceUI(Rect panel, AIAgent agent)
+    {
+        bool joined = AIPlayerSpikeMod.IsJoined(agent);
+        Entity companion = joined ? AIPlayerSpikeMod.ServerPlayerOf(agent) : Entity.Null;
+        var vanitySlots = joined ? AIEquipHelper.GetVanitySlots(_server, companion) : null;
+
+        if (_vanitySlotIndex >= 0 && vanitySlots != null && _vanitySlotIndex < vanitySlots.Count)
+        {
+            DrawSlotPicker(panel, companion, vanitySlots[_vanitySlotIndex]);
+            return;
+        }
+
+        // Top action bar (y + 74, h = 20)
+        float bx = panel.x + 8f;
+        float by = panel.y + 74f;
+        if (Button(new Rect(bx, by, 58f, 20f), AILoc.T("ui.back")))
+        {
+            _customizingLook = false;
+            _vanitySlotIndex = -1;
+            return;
+        }
+        if (Button(new Rect(bx + 62f, by, 72f, 20f), AILoc.T("ui.random")))
+        {
+            AIAppearanceHelper.RandomizeLook(_server, agent);
+            ShowNotice(AILoc.T("notice.look_random"));
+        }
+        if (Button(new Rect(bx + 138f, by, 80f, 20f), AILoc.T("ui.copy_host")))
+        {
+            AIAppearanceHelper.CopyHostLook(_server, agent);
+            ShowNotice(AILoc.T("notice.look_copied"));
+        }
+        if (Button(new Rect(bx + 222f, by, 72f, 20f), AILoc.T("ui.reset")))
+        {
+            AIAppearanceHelper.ResetDefaultLook(_server, agent);
+            ShowNotice(AILoc.T("notice.look_reset"));
+        }
+
+        var cust = AIAppearanceHelper.ReadCurrentCustomization(agent);
+        int step = (Event.current != null && (Event.current.shift)) ? 5 : 1;
+        float ry = panel.y + 98f;
+        const float rh = 24f;
+
+        // Row 1: Body + Eyes
+        DrawLookHalfRow(panel.x + 8f, ry, 144f, AILoc.T("look.body"), AIAppearanceHelper.LookField.Body, cust, agent, step, false);
+        DrawLookHalfRow(panel.x + 158f, ry, 144f, AILoc.T("look.eyes"), AIAppearanceHelper.LookField.Eyes, cust, agent, step, false);
+        ry += rh;
+
+        // Row 2: Eye Color
+        DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.eye_col"), AIAppearanceHelper.LookField.EyeColor, cust, agent, step, true);
+        ry += rh;
+
+        // Row 3: Hair Style
+        DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.hair"), AIAppearanceHelper.LookField.Hair, cust, agent, step, false);
+        ry += rh;
+
+        // Row 4: Hair Color
+        DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.hair_col"), AIAppearanceHelper.LookField.HairColor, cust, agent, step, true);
+        ry += rh;
+
+        // Row 5: Skin Tone
+        DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.skin"), AIAppearanceHelper.LookField.SkinColor, cust, agent, step, true);
+        ry += rh;
+
+        // Row 6: Shirt style + color
+        DrawLookHalfRow(panel.x + 8f, ry, 166f, AILoc.T("look.shirt"), AIAppearanceHelper.LookField.Shirt, cust, agent, step, false);
+        DrawLookHalfRow(panel.x + 178f, ry, 124f, "", AIAppearanceHelper.LookField.ShirtColor, cust, agent, step, true);
+        ry += rh;
+
+        // Row 7: Pants style + color
+        DrawLookHalfRow(panel.x + 8f, ry, 166f, AILoc.T("look.pants"), AIAppearanceHelper.LookField.Pants, cust, agent, step, false);
+        DrawLookHalfRow(panel.x + 178f, ry, 124f, "", AIAppearanceHelper.LookField.PantsColor, cust, agent, step, true);
+
+        // Vanity Slots (y + 272 .. 328)
+        float vy = panel.y + 272f;
+        FillRect(new Rect(panel.x + 8f, vy - 2f, 294f, 60f), new Color(.19f, .13f, .07f, .92f));
+        DrawBorder(new Rect(panel.x + 8f, vy - 2f, 294f, 60f), new Color(.48f, .35f, .20f, .85f), 1f);
+        Rect prevBox = new Rect(panel.x + 10f, vy - 1f, 58f, 58f);
+        FillRect(prevBox, new Color(.11f, .20f, .18f, .95f));
+        DrawBorder(prevBox, new Color(.62f, .50f, .28f, .90f), 1.2f);
+        AIAppearanceHelper.DrawCharacterPreview(new Rect(prevBox.x + 2f, prevBox.y + 2f, prevBox.width - 4f, prevBox.height - 4f), agent, allowHideArmor: true);
+        if (Button(new Rect(prevBox.xMax - 15f, prevBox.y + 1f, 14f, 14f), "\u21BB")) AIAppearanceHelper.TogglePreviewRotate();
+        if (Button(new Rect(prevBox.x + 1f, prevBox.y + 1f, 14f, 14f), AIAppearanceHelper.PreviewHideArmor ? "H" : "A", AIAppearanceHelper.PreviewHideArmor)) AIAppearanceHelper.TogglePreviewHideArmor();
+        Label(new Rect(panel.x + 74f, vy + 18f, 60f, 18f), AILoc.T("ui.vanity"), new Color(1f, .92f, .72f));
+
+        string hoveredTip = null;
+        if (vanitySlots != null && vanitySlots.Count >= 3)
+        {
+            var drag = AIEquipHelper.GetHostDragState(_server);
+            for (int i = 0; i < 3; i++)
+            {
+                Rect sr = new Rect(panel.x + 136f + i * 54f, vy + 2f, 44f, 44f);
+                var def = vanitySlots[i];
+                var vis = AIEquipHelper.ReadSlotVisual(_server, companion, def.TargetSlot);
+                bool hover = sr.Contains(Event.current.mousePosition);
+                FillRect(sr, hover ? new Color(.34f, .24f, .12f, .98f) : new Color(.16f, .11f, .06f, .96f));
+                DrawBorder(sr, vis.ItemId != ObjectID.None ? vis.RarityColor : new Color(.48f, .35f, .20f, .85f), hover ? 1.8f : 1.2f);
+                string slotLabel = AILoc.SlotLabel(def.Label);
+                string shortLabel = AICompactFont.TextWidth(slotLabel) > sr.width - 4f ? AILoc.TruncateSafe(slotLabel, 5) : slotLabel;
+                if (vis.Icon != null) DrawSprite(new Rect(sr.x + 6f, sr.y + 6f, sr.width - 12f, sr.height - 12f), vis.Icon);
+                else Label(new Rect(sr.x + 3f, sr.y + 13f, sr.width - 6f, 18f), shortLabel, new Color(.7f, .62f, .5f));
+                if (hover) hoveredTip = vis.ItemId != ObjectID.None ? $"{slotLabel}: {LocalItemName(vis.ItemId, vis.Name)}" : slotLabel;
+
+                Event ev = Event.current;
+                if (ev.type == EventType.MouseUp && hover && ev.button == 0 && drag.IsHolding)
+                {
+                    ev.Use();
+                }
+                else if (ev.type == EventType.MouseDown && hover)
+                {
+                    if (ev.button == 1)
+                    {
+                        if (vis.ItemId != ObjectID.None)
+                        {
+                            AIEquipHelper.UnequipSlot(_server, companion, def, out string msg);
+                            ShowNotice(msg);
+                            _refreshAt = 0;
+                        }
+                    }
+                    else if (drag.IsHolding)
+                    {
+                        AIEquipHelper.TryDropHostItem(_server, companion, drag, def, out string msg);
+                        ShowNotice(msg);
+                        _refreshAt = 0;
+                    }
+                    else
+                    {
+                        _vanitySlotIndex = i;
+                        _equipPage = 0;
+                    }
+                    ev.Use();
+                }
+            }
+        }
+        else
+        {
+            Label(new Rect(panel.x + 116f, vy + 14f, 180f, 18f), AILoc.T("ui.vanity_offline"), new Color(.78f, .70f, .58f));
+        }
+
+        // Footer hint (y + 332)
+        Label(new Rect(panel.x + 10f, panel.y + 332f, Width - 20f, 16f),
+            !string.IsNullOrEmpty(hoveredTip) ? hoveredTip : AILoc.T("hint.style_footer"),
+            new Color(.76f, .70f, .56f));
+    }
+
+    private void DrawLookFullRow(float x, float y, float w, string label, AIAppearanceHelper.LookField field, PlayerCustomization cust, AIAgent agent, int step, bool showSwatch)
+    {
+        AIAppearanceHelper.GetOptionInfo(field, cust, out int cur, out int total, out Color swatch);
+        Label(new Rect(x + 2f, y + 2f, 118f, 18f), label, new Color(.94f, .88f, .74f));
+        float cx = x + 124f;
+        if (showSwatch)
+        {
+            FillRect(new Rect(cx, y + 5f, 14f, 12f), swatch);
+            DrawBorder(new Rect(cx, y + 5f, 14f, 12f), new Color(.85f, .78f, .60f, .9f), 1f);
+        }
+        float bx = x + w - 118f;
+        if (Button(new Rect(bx, y + 1f, 24f, 20f), "<")) AIAppearanceHelper.StepOption(_server, agent, field, -step);
+        Label(new Rect(bx + 26f, y + 2f, 64f, 18f), $"{cur}/{total}", Color.white);
+        if (Button(new Rect(bx + 92f, y + 1f, 24f, 20f), ">")) AIAppearanceHelper.StepOption(_server, agent, field, step);
+    }
+
+    private void DrawLookHalfRow(float x, float y, float w, string label, AIAppearanceHelper.LookField field, PlayerCustomization cust, AIAgent agent, int step, bool showSwatch)
+    {
+        AIAppearanceHelper.GetOptionInfo(field, cust, out int cur, out int total, out Color swatch);
+        float ctrlW = showSwatch ? 104f : 86f;
+        float bx = x + w - ctrlW;
+        if (!string.IsNullOrEmpty(label))
+            Label(new Rect(x + 2f, y + 2f, Mathf.Max(20f, bx - x - 4f), 18f), label, new Color(.94f, .88f, .74f));
+        if (showSwatch)
+        {
+            FillRect(new Rect(bx, y + 5f, 12f, 12f), swatch);
+            DrawBorder(new Rect(bx, y + 5f, 12f, 12f), new Color(.85f, .78f, .60f, .9f), 1f);
+            bx += 16f;
+        }
+        if (Button(new Rect(bx, y + 1f, 22f, 20f), "<")) AIAppearanceHelper.StepOption(_server, agent, field, -step);
+        Label(new Rect(bx + 24f, y + 2f, 40f, 18f), $"{cur}/{total}", Color.white);
+        if (Button(new Rect(bx + 64f, y + 1f, 22f, 20f), ">")) AIAppearanceHelper.StepOption(_server, agent, field, step);
+    }
+
+    // Core Keeper 3-column Equipment Grid inside y+74..322.
     private void DrawEquipmentUI(Rect panel, AIAgent agent)
     {
         Entity companion = AIPlayerSpikeMod.ServerPlayerOf(agent);
@@ -807,20 +1109,20 @@ internal sealed class AIInfoPanel : MonoBehaviour
         float col2 = panel.x + 226f;
         float baseY = panel.y + 74f;
 
-        // Center character preview / status box (rows 1-2)
+        // Center character preview box (large full-height portrait + rotate button + bottom Style button)
         Rect portrait = new Rect(col1 - 4f, baseY + rowStep, slotSize + 8f, slotSize * 2f + 6f);
         FillRect(portrait, new Color(.22f, .15f, .08f, .96f));
         DrawBorder(portrait, new Color(.48f, .35f, .20f, 1f), 1.5f);
-        string pName = agent.Name;
-        float ptw = AICompactFont.TextWidth(pName);
-        Label(new Rect(portrait.x + Mathf.Max(2, (portrait.width - ptw) / 2), portrait.y + 18, portrait.width - 4, 18), pName, new Color(1f, .95f, .82f));
-        string hpText = ReadCompanionHp(companion);
-        float htw = AICompactFont.TextWidth(hpText);
-        Label(new Rect(portrait.x + Mathf.Max(2, (portrait.width - htw) / 2), portrait.y + 44, portrait.width - 4, 18), hpText, new Color(.95f, .55f, .45f));
-        bool isFighting = AICombatCommander.ModeText(agent).StartsWith("CombatAssist");
-        string modeShort = AILoc.T(isFighting ? "ui.mode_fight" : "ui.mode_idle");
-        float mtw = AICompactFont.TextWidth(modeShort);
-        Label(new Rect(portrait.x + Mathf.Max(2, (portrait.width - mtw) / 2), portrait.y + 74, portrait.width - 4, 18), modeShort, isFighting ? new Color(.4f, 1f, .75f) : new Color(.8f, .75f, .6f));
+        Rect previewRect = new Rect(portrait.x + 4f, portrait.y + 4f, portrait.width - 8f, portrait.height - 32f);
+        FillRect(previewRect, new Color(.11f, .20f, .18f, .95f));
+        DrawBorder(previewRect, new Color(.62f, .50f, .28f, .90f), 1f);
+        AIAppearanceHelper.DrawCharacterPreview(new Rect(previewRect.x + 2f, previewRect.y + 2f, previewRect.width - 4f, previewRect.height - 4f), agent);
+        if (Button(new Rect(previewRect.xMax - 15f, previewRect.y + 1f, 14f, 14f), "\u21BB")) AIAppearanceHelper.TogglePreviewRotate();
+        if (Button(new Rect(portrait.x + 4f, portrait.yMax - 24f, portrait.width - 8f, 20f), AILoc.T("ui.style")))
+        {
+            _customizingLook = true;
+            _vanitySlotIndex = -1;
+        }
 
         // Slot index map from AIEquipHelper.GetSlots:
         // 0=Hand, 1=Helm, 2=Chest, 3=Legs, 4=Neck, 5=Ring1, 6=Ring2, 7=Offhand, 8=Bag, 9=Lantern
@@ -1093,7 +1395,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private void DrawSlotPicker(Rect panel, Entity companion, AIEquipHelper.SlotDef sel)
     {
         var worn = AIEquipHelper.ReadSlotVisual(_server, companion, sel.TargetSlot);
-        if (Button(new Rect(panel.x + 8, panel.y + 74, 68, 22), AILoc.T("ui.back"))) { _equipSlotIndex = -1; _equipPage = 0; return; }
+        if (Button(new Rect(panel.x + 8, panel.y + 74, 68, 22), AILoc.T("ui.back"))) { _equipSlotIndex = -1; _vanitySlotIndex = -1; _equipPage = 0; return; }
         if (worn.ItemId != ObjectID.None && Button(new Rect(panel.x + 80, panel.y + 74, 74, 22), AILoc.T("ui.unequip")))
         {
             AIEquipHelper.UnequipSlot(_server, companion, sel, out string msg);
@@ -1134,6 +1436,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
                     AIEquipHelper.EquipItem(_server, companion, c, sel, out string msg);
                     ShowNotice(msg);
                     _equipSlotIndex = -1;
+                    _vanitySlotIndex = -1;
                     _refreshAt = 0;
                     return;
                 }
@@ -1185,7 +1488,11 @@ internal sealed class AIInfoPanel : MonoBehaviour
         Vector2 mp = ev.mousePosition;
         Rect barGrip = new Rect(bar.x, bar.y, 22f, bar.height);
         Rect panelHandle = panel.width > 0f ? new Rect(panel.x, panel.y, panel.width - 32f, 26f) : Rect.zero;
-        bool onHandle = barGrip.Contains(mp) || (panelHandle.width > 0f && panelHandle.Contains(mp));
+        bool onEditBtn = _selected >= 0 && _selected < SettingsIndex && _editBtnRect.width > 0f && _editBtnRect.Contains(mp);
+        bool onLangBtn = _selected == SettingsIndex && !_teachingChatter && _langBtnRect.width > 0f && _langBtnRect.Contains(mp);
+        bool onTeachHeaderBtn = _selected == SettingsIndex && _teachingChatter
+            && ((_teachBackRect.width > 0f && _teachBackRect.Contains(mp)) || (_teachChatRect.width > 0f && _teachChatRect.Contains(mp)));
+        bool onHandle = barGrip.Contains(mp) || (panelHandle.width > 0f && panelHandle.Contains(mp) && !onEditBtn && !onLangBtn && !onTeachHeaderBtn);
 
         if (!_isDragging)
         {
@@ -1269,8 +1576,277 @@ internal sealed class AIInfoPanel : MonoBehaviour
         Label(new Rect(rect.x + Mathf.Max(3, (rect.width - w) / 2), rect.y, rect.width - 6, rect.height), text, selected ? new Color(.4f, 1, .75f) : Color.white);
         return clicked;
     }
+    // X5 AI Chatter Teach UI sub-panel inside Cfg (310 x 418)
+    private void DrawTeachChatterPanel(Rect panel)
+    {
+        Event ev = Event.current;
+        if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+        {
+            _teachingChatter = false;
+            _editingRule = null;
+            ev.Use();
+            return;
+        }
+
+        // Top bar: Back | Title | Chat ON/OFF | Close X (all excluded from window drag)
+        _teachBackRect = new Rect(panel.x + 8, panel.y + 5, 58, 20);
+        if (Button(_teachBackRect, AILoc.T("ui.back")))
+        {
+            _teachingChatter = false;
+            _editingRule = null;
+            return;
+        }
+        Label(new Rect(panel.x + 70, panel.y + 6, 114, 18), "X5 AI Chatter", Color.white);
+        bool chatOn = AIBanter.IsEnabled;
+        _teachChatRect = new Rect(panel.x + 186, panel.y + 5, 90, 20);
+        if (Button(_teachChatRect, AILoc.F("ui.chat_fmt", AILoc.T(chatOn ? "ui.state_on" : "ui.state_off")), chatOn))
+        {
+            AIBanter.SetEnabled(!chatOn);
+            ShowNotice(AIBanter.IsEnabled ? AILoc.T("notice.chat_on") : AILoc.T("notice.chat_off"));
+        }
+        if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; ResetSubModes(); return; }
+
+        // Role scope selector: All (48px) | 4 companions (~59px each)
+        float sx = panel.x + 8f;
+        float sy = panel.y + 30f;
+        const float allW = 48f;
+        float memberW = (Width - 16f - allW - 8f) / 4f;
+        if (Button(new Rect(sx, sy, allW, 20), AILoc.T("ui.all"), _teachScopeIdx == 0)) { _teachScopeIdx = 0; _teachListPage = 0; }
+        for (int i = 0; i < AIAgent.All.Length; i++)
+        {
+            var ag = AIAgent.All[i];
+            Rect mr = new Rect(sx + allW + 2f + i * (memberW + 2f), sy, memberW, 20);
+            if (Button(mr, AILoc.TruncateSafe(ag.DisplayName, 8), _teachScopeIdx == i + 1))
+            {
+                _teachScopeIdx = i + 1;
+                _teachListPage = 0;
+            }
+        }
+        string curScope = _teachScopeIdx == 0 ? "all" : AIAgent.All[_teachScopeIdx - 1].Id;
+
+        // Track focused input field so "+Or |" inserts into whichever box the player was typing in
+        string focused = GUI.GetNameOfFocusedControl();
+        if (focused == "CC_TeachQ") _lastTeachField = 0;
+        else if (focused == "CC_TeachA") _lastTeachField = 1;
+
+        // Top input: Trigger / Question (supports | synonyms)
+        Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 16), AILoc.T("ui.teach_q"), new Color(.94f, .86f, .64f));
+        _teachTriggerBuf = AICompactFont.DrawTextField(new Rect(panel.x + 10, panel.y + 71, Width - 20, 22), _teachTriggerBuf, "CC_TeachQ");
+        if (_focusTeachTriggerNext)
+        {
+            _focusTeachTriggerNext = false;
+            GUI.FocusControl("CC_TeachQ");
+        }
+
+        // Bottom input: Reply (separate random options with |)
+        Label(new Rect(panel.x + 10, panel.y + 97, Width - 20, 16), AILoc.T("ui.teach_a"), new Color(.94f, .86f, .64f));
+        _teachReplyBuf = AICompactFont.DrawTextField(new Rect(panel.x + 10, panel.y + 114, Width - 20, 22), _teachReplyBuf, "CC_TeachA");
+        if (_focusTeachReplyNext)
+        {
+            _focusTeachReplyNext = false;
+            GUI.FocusControl("CC_TeachA");
+        }
+
+        // 5 One-Click Variable Insert Chips (resets IMGUI keyboardControl so TextField updates immediately)
+        float cy = panel.y + 139f;
+        float chipW = (Width - 20f - 8f) / 5f;
+        string[] chipLabels = { AILoc.T("ui.chip_host"), AILoc.T("ui.chip_me"), AILoc.T("ui.chip_hp"), AILoc.T("ui.chip_hunger"), AILoc.T("ui.chip_or") };
+        string[] chipTokens = { "{host}", "{me}", "{hp}", "{hunger}", " | " };
+        for (int i = 0; i < 5; i++)
+        {
+            if (Button(new Rect(panel.x + 10f + i * (chipW + 2f), cy, chipW, 19f), chipLabels[i]))
+            {
+                string tok = chipTokens[i];
+                if (tok == " | " && _lastTeachField == 0)
+                {
+                    _teachTriggerBuf = (_teachTriggerBuf ?? "").TrimEnd() + " | ";
+                    _focusTeachTriggerNext = true;
+                }
+                else
+                {
+                    if (tok == " | ") _teachReplyBuf = (_teachReplyBuf ?? "").TrimEnd() + " | ";
+                    else _teachReplyBuf = (_teachReplyBuf ?? "") + tok;
+                    _focusTeachReplyNext = true;
+                }
+                GUIUtility.keyboardControl = 0;
+                GUIUtility.hotControl = 0;
+            }
+        }
+
+        // Action row (3 buttons): Save/Update | ▶ Test | Clear/Cancel
+        bool isEditing = _editingRule != null;
+        if (Button(new Rect(panel.x + 10, panel.y + 162, 132, 22), AILoc.T(isEditing ? "ui.teach_update" : "ui.teach_save"), true))
+        {
+            bool ok = isEditing
+                ? AIBanter.UpdateTeachRule(_editingRule, curScope, _teachTriggerBuf, _teachReplyBuf, out string msg)
+                : AIBanter.AddTeachRule(curScope, _teachTriggerBuf, _teachReplyBuf, out msg);
+            if (ok)
+            {
+                _editingRule = null;
+                _teachTriggerBuf = "";
+                _teachReplyBuf = "";
+                GUIUtility.keyboardControl = 0;
+            }
+            ShowNotice(msg);
+        }
+        if (Button(new Rect(panel.x + 146, panel.y + 162, 82, 22), AILoc.T("ui.teach_test")))
+        {
+            AIBanter.PreviewSpeak(_server, curScope, _teachReplyBuf, out string tMsg);
+            ShowNotice(tMsg);
+        }
+        if (Button(new Rect(panel.x + 232, panel.y + 162, 68, 22), AILoc.T(isEditing ? "ui.teach_cancel" : "ui.teach_clear_input")))
+        {
+            _editingRule = null;
+            _teachTriggerBuf = "";
+            _teachReplyBuf = "";
+            GUIUtility.keyboardControl = 0;
+        }
+
+        // Saved rules header + Clipboard Copy/Paste + Pagination (y + 190)
+        var rules = AIBanter.GetRules(curScope);
+        int perPage = 4;
+        int totalPages = Math.Max(1, (rules.Count + perPage - 1) / perPage);
+        _teachListPage = Mathf.Clamp(_teachListPage, 0, totalPages - 1);
+
+        Label(new Rect(panel.x + 10, panel.y + 191, 92, 16), $"{AILoc.T("ui.teach_saved_hdr")} ({rules.Count})", new Color(.90f, .80f, .60f));
+        if (Button(new Rect(panel.x + 104, panel.y + 190, 52, 18), AILoc.T("ui.teach_copy")))
+        {
+            AIBanter.ExportToClipboard(out string cMsg);
+            ShowNotice(cMsg);
+        }
+        if (Button(new Rect(panel.x + 159, panel.y + 190, 46, 18), AILoc.T("ui.teach_paste")))
+        {
+            AIBanter.ImportFromClipboard(out string pMsg);
+            ShowNotice(pMsg);
+        }
+        if (Button(new Rect(panel.xMax - 90, panel.y + 190, 22, 18), "<")) _teachListPage = (_teachListPage - 1 + totalPages) % totalPages;
+        Label(new Rect(panel.xMax - 64, panel.y + 191, 36, 16), $"{_teachListPage + 1}/{totalPages}", Color.white);
+        if (Button(new Rect(panel.xMax - 28, panel.y + 190, 22, 18), ">")) _teachListPage = (_teachListPage + 1) % totalPages;
+
+        // Saved rules list (4 rows per page, click row to edit)
+        float ry = panel.y + 213f;
+        int start = _teachListPage * perPage;
+        for (int i = 0; i < perPage && start + i < rules.Count; i++)
+        {
+            var r = rules[start + i];
+            Rect row = new Rect(panel.x + 8, ry + i * 38f, Width - 16, 34f);
+            bool selectedRow = ReferenceEquals(_editingRule, r);
+            FillRect(row, selectedRow ? new Color(.28f, .21f, .09f, .96f) : new Color(.18f, .13f, .07f, .92f));
+            DrawBorder(row, selectedRow ? new Color(1f, .78f, .25f, .98f) : new Color(.44f, .33f, .20f, .8f), selectedRow ? 1.6f : 1f);
+
+            string scopeTag = r.scope == "all" ? AILoc.T("ui.all") : (AIAgent.ById(r.scope)?.DisplayName ?? r.scope);
+            string firstAns = r.responses != null && r.responses.Count > 0 ? r.responses[0] : "";
+            string countSuffix = (r.responses != null && r.responses.Count > 1) ? $" (x{r.responses.Count})" : "";
+            string lineText = $"[{scopeTag}] {r.trigger} -> {firstAns}{countSuffix}";
+            Label(new Rect(row.x + 6, row.y + 7, row.width - 34, 20), AILoc.TruncateSafe(lineText, 35), new Color(1f, .96f, .86f));
+
+            Rect editZone = new Rect(row.x, row.y, row.width - 28, row.height);
+            if (ev != null && ev.type == EventType.MouseDown && ev.button == 0 && editZone.Contains(ev.mousePosition))
+            {
+                _editingRule = r;
+                _teachScopeIdx = 0;
+                if (r.scope != "all")
+                {
+                    var ag = AIAgent.ById(r.scope);
+                    if (ag != null) _teachScopeIdx = ag.Index + 1;
+                }
+                _teachTriggerBuf = r.trigger;
+                _teachReplyBuf = r.responses != null ? string.Join(" | ", r.responses) : "";
+                GUIUtility.keyboardControl = 0;
+                ShowNotice($"Editing '{r.trigger}'");
+                ev.Use();
+            }
+
+            if (Button(new Rect(row.xMax - 24, row.y + 6, 20, 22), "X"))
+            {
+                if (ReferenceEquals(_editingRule, r)) _editingRule = null;
+                AIBanter.RemoveRule(r);
+                ShowNotice("Removed rule");
+                return;
+            }
+        }
+
+        // Bottom status footer (y + 370 .. 412)
+        FillRect(new Rect(panel.x + 8, panel.y + 370, Width - 16, 1f), new Color(.48f, .35f, .20f, .7f));
+        bool showFootNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
+        AICompactFont.DrawWrapped(
+            new Rect(panel.x + 10, panel.y + 375, Width - 20, 34),
+            showFootNotice ? _equipNotice : AILoc.T("ui.teach_footer_tip"),
+            showFootNotice ? MintColor : new Color(.78f, .72f, .60f));
+    }
+
+    // Read-only overhead speech bubbles using WorldToViewportPoint (immune to low-res pixel-art RenderTexture scaling!).
+    private void DrawSpeechBubbles(int scale)
+    {
+        Camera cam = Camera.main;
+        if (cam == null) return;
+        var em = _server.EntityManager;
+        float uiW = Screen.width / (float)scale;
+        float uiH = Screen.height / (float)scale;
+        Color oldCol = GUI.color;
+
+        Color[] roleColors =
+        {
+            new Color(.35f, .78f, .95f, .95f), // Tank: cyan-blue
+            new Color(.95f, .62f, .28f, .95f), // Fighter: orange-gold
+            new Color(.72f, .52f, .98f, .95f), // Mage: purple-blue
+            new Color(.38f, .90f, .62f, .95f), // Ranger: mint
+        };
+
+        var placedBubbles = new System.Collections.Generic.List<Rect>(4);
+
+        for (int i = 0; i < AIAgent.All.Length; i++)
+        {
+            var ag = AIAgent.All[i];
+            if (!AIPlayerSpikeMod.IsJoined(ag)) continue;
+            if (!AIBanter.TryGetBubble(ag, out string text, out float alpha)) continue;
+
+            Vector3 worldPos;
+            if (!AIAppearanceHelper.TryGetCompanionVisualPos(ag, out worldPos))
+            {
+                Entity pe = AIPlayerSpikeMod.ServerPlayerOf(ag);
+                if (pe == Entity.Null || !em.Exists(pe) || !em.HasComponent<Unity.Transforms.LocalTransform>(pe)) continue;
+                var lp = em.GetComponentData<Unity.Transforms.LocalTransform>(pe).Position;
+                worldPos = new Vector3(lp.x, lp.y, lp.z);
+            }
+
+            Vector3 headWorldPos = worldPos + new Vector3(0f, 0f, 1.85f);
+            Vector3 vp = cam.WorldToViewportPoint(headWorldPos);
+            if (vp.z <= 0f || vp.x < -0.1f || vp.x > 1.1f || vp.y < -0.1f || vp.y > 1.1f) continue;
+
+            float sx = (vp.x * Screen.width) / scale;
+            float sy = ((1f - vp.y) * Screen.height) / scale;
+
+            string display = $"{ag.DisplayName}: {text}";
+            AICompactFont.MeasureWrapped(display, 230f, out string wrapped, out float innerW, out float innerH);
+            float bubbleW = innerW + 14f;
+            float bubbleH = innerH + 10f;
+            float bx = Mathf.Clamp(sx - bubbleW * 0.5f, 6f, Mathf.Max(6f, uiW - bubbleW - 6f));
+            float by = Mathf.Clamp(sy - bubbleH - 4f, 34f, Mathf.Max(34f, uiH - bubbleH - 6f));
+            Rect box = new Rect(bx, by, bubbleW, bubbleH);
+
+            // Anti-overlap stacking: push overlapping bubble above already-drawn bubbles
+            for (int p = 0; p < placedBubbles.Count; p++)
+            {
+                if (box.Overlaps(placedBubbles[p]))
+                {
+                    box.y = Mathf.Max(34f, placedBubbles[p].y - bubbleH - 4f);
+                }
+            }
+            placedBubbles.Add(box);
+
+            Color border = roleColors[i % roleColors.Length];
+            border.a *= alpha;
+            FillRect(box, new Color(.10f, .08f, .05f, .90f * alpha));
+            DrawBorder(box, border, 1.4f);
+            AICompactFont.DrawWrapped(new Rect(box.x + 7f, box.y + 4f, innerW + 2f, innerH + 4f), wrapped, new Color(1f, .97f, .88f, alpha));
+        }
+        GUI.color = oldCol;
+    }
+
     internal static void Shutdown()
     {
+        AIAppearanceHelper.Shutdown();
         if (_instance != null) { _instance._capture.Reset(); Destroy(_instance.gameObject); }
         _instance = null; _inputPatched = false;
     }

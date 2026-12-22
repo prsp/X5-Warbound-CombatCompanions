@@ -126,6 +126,19 @@ internal static class AIEquipHelper
         return list;
     }
 
+    internal static List<SlotDef> GetVanitySlots(World server, Entity companion)
+    {
+        var list = new List<SlotDef>(3);
+        if (server == null || !server.IsCreated || companion == Entity.Null) return list;
+        var em = server.EntityManager;
+        if (!em.Exists(companion) || !em.HasComponent<VanitySlotsCD>(companion)) return list;
+        var vs = em.GetComponentData<VanitySlotsCD>(companion);
+        list.Add(new SlotDef("Helm", false, vs.helmVanitySlotIndex, ObjectType.Helm));
+        list.Add(new SlotDef("Chest", false, vs.breastVanitySlotIndex, ObjectType.BreastArmor));
+        list.Add(new SlotDef("Legs", false, vs.pantsVanitySlotIndex, ObjectType.PantsArmor));
+        return list;
+    }
+
     internal static string ItemDisplayName(ObjectID id)
     {
         if (id == ObjectID.None) return "None";
@@ -412,6 +425,13 @@ internal static class AIEquipHelper
                 if (eq.bagIndex >= 0) skip.Add(eq.bagIndex);
                 if (eq.lanternIndex >= 0) skip.Add(eq.lanternIndex);
             }
+        }
+        if (em.HasComponent<VanitySlotsCD>(host))
+        {
+            var vs = em.GetComponentData<VanitySlotsCD>(host);
+            if (vs.helmVanitySlotIndex >= 0) skip.Add(vs.helmVanitySlotIndex);
+            if (vs.breastVanitySlotIndex >= 0) skip.Add(vs.breastVanitySlotIndex);
+            if (vs.pantsVanitySlotIndex >= 0) skip.Add(vs.pantsVanitySlotIndex);
         }
         return skip;
     }

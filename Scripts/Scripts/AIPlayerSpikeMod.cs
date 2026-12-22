@@ -563,7 +563,7 @@ public partial class AIPlayerSpikeMod : IMod
         if (_stage != s)
         {
             Log($"stage {_stage} -> {s}");
-            if (s == Stage.Stopped) RemoveConnectName(AiName);
+            if (s == Stage.Stopped) RemoveConnectName(AIAgent.Cur.DisplayName);
         }
         _stage = s;
         _stageSince = Time.realtimeSinceStartup;
@@ -659,9 +659,10 @@ public partial class AIPlayerSpikeMod : IMod
                         if (_serverPlayer != Entity.Null && sem.Exists(_serverPlayer) && sem.HasComponent<PlayerCustomizationCD>(_serverPlayer))
                         {
                             string curName = sem.GetComponentData<PlayerCustomizationCD>(_serverPlayer).customization.name.ToString();
-                            if (!string.Equals(curName, AiName, StringComparison.Ordinal))
+                            string wantName = AIAppearanceHelper.TrimUtf8Safe(AIAgent.Cur.DisplayName, AIAppearanceHelper.MaxUtf8Bytes);
+                            if (!string.Equals(curName, wantName, StringComparison.Ordinal))
                             {
-                                Log($"AI character: detected overwrite on '{AiName}' (server name='{curName}'); re-applying AI data");
+                                Log($"AI character: detected overwrite on '{AiName}' (server name='{curName}', want='{wantName}'); re-applying AI data");
                                 if (AICharacterStore.ApplyToServerEntity(server, _serverPlayer, AiName, out string rb, out string ra))
                                     Log($"AI character: re-apply OK ({rb} -> {ra})");
                             }
@@ -867,7 +868,7 @@ public partial class AIPlayerSpikeMod : IMod
 
         var previous = NetworkStreamReceiveSystem.DriverConstructor;
         RenameWindowOpen = true;
-        EnqueueConnectName(AiName);
+        EnqueueConnectName(AIAgent.Cur.DisplayName);
         SwapDone = false;
         try
         {
@@ -1157,18 +1158,19 @@ public partial class AIPlayerSpikeMod : IMod
             return;
         }
 
+        string wantDisp = AIAppearanceHelper.TrimUtf8Safe(AIAgent.Cur.DisplayName, AIAppearanceHelper.MaxUtf8Bytes);
         var cust = sem.GetComponentData<PlayerCustomizationCD>(_serverPlayer);
-        if (cust.customization.name.ToString() != AiName)
+        if (cust.customization.name.ToString() != wantDisp)
         {
-            cust.customization.name = new FixedString32Bytes(AiName);
+            cust.customization.name = new FixedString32Bytes(wantDisp);
             cust.triggerCount++;
             sem.SetComponentData(_serverPlayer, cust);
-            Log($"STEP 2: name was not '{AiName}' at spawn (character-data patch hits={RenamePatchHits}); set PlayerCustomizationCD.name server-side");
+            Log($"STEP 2: name was not '{wantDisp}' at spawn (character-data patch hits={RenamePatchHits}); set PlayerCustomizationCD.name server-side");
         }
         var pg = sem.GetComponentData<PlayerGhost>(_serverPlayer);
-        if (pg.onlineName.ToString() != AiName)
+        if (pg.onlineName.ToString() != wantDisp)
         {
-            pg.onlineName = new FixedString32Bytes(AiName);
+            pg.onlineName = new FixedString32Bytes(wantDisp);
             sem.SetComponentData(_serverPlayer, pg);
         }
         Log($"STEP 2 OK: server player name='{sem.GetComponentData<PlayerCustomizationCD>(_serverPlayer).customization.name}' onlineName='{sem.GetComponentData<PlayerGhost>(_serverPlayer).onlineName}'");
@@ -1406,7 +1408,7 @@ public partial class AIPlayerSpikeMod : IMod
             LogError("disposing thin world failed", e);
         }
         ThinIf = default;
-        RemoveConnectName(AiName);
+        RemoveConnectName(AIAgent.Cur.DisplayName);
         ResetState(reason);
         // 기록쓰기분리 condition 4: the leaving's records (the character file of the save above — charsave —, the open goal run's end, exp_state, memory.json from ResetState) are
         // on disk before the world is gone (a crash later loses nothing of it; a join again reads them)

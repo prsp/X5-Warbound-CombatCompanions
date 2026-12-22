@@ -58,6 +58,16 @@ public static class AICombatCommander
 
         // Auto-Forage Assist — per companion (default OFF)
         public bool ForageAssist;
+
+        // AI Keep-Inventory & automatic own-grave cleanup (zero-dupe, host-safe)
+        public ContainedObjectsBuffer[] SavedBagSnapshot;
+        public readonly HashSet<long> KnownPreExistingGraves = new HashSet<long>();
+        public float NextGraveScanAt = -10f;
+        public bool WasDown;
+        public float DownSince;
+        public float2 DownPos;
+        public bool PendingGraveCheck;
+        public float GraveCheckUntil;
         public float NextForageCheckAt;
         public bool ForageAssistActive;
         public Entity ForageTargetEntity;
@@ -259,6 +269,7 @@ public static class AICombatCommander
         s.ForageAssistActive = false;
         s.FishAssistActive = false;
         AISummonAssist.Reset(AIAgent.Cur);
+        AIMobilityAssist.Reset(AIAgent.Cur);
         var curIdle = AIBody.PeekCurrent();
         if (curIdle is MineSkill || curIdle is BreakSkill || curIdle is FishSkill)
         {
@@ -270,6 +281,197 @@ public static class AICombatCommander
         AIGoals.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host });
     }
 
+    private static long GraveEntityKey(Entity e) => ((long)e.Index << 32) | (uint)e.Version;
+
+    private static bool IsPlayerDead(EntityManager em, Entity player)
+    {
+        if (em.HasComponent<HealthCD>(player))
+        {
+            var h = em.GetComponentData<HealthCD>(player);
+            if (h.maxHealth > 0 && h.health <= 0) return true;
+        }
+        if (em.HasComponent<PlayerState.PlayerStateCD>(player))
+        {
+            var ps = em.GetComponentData<PlayerState.PlayerStateCD>(player);
+            if (ps.level1State == PlayerState.PlayerStateEnum.Death || ps.level2State == PlayerState.PlayerStateEnum.Death || ps.level3State == PlayerState.PlayerStateEnum.Death)
+                return true;
+        }
+        return false;
+    }
+
+    private static List<Entity> FindOwnGraves(EntityManager em, Entity player)
+    {
+        var result = new List<Entity>();
+        if (!em.HasComponent<PlayerGhost>(player)) return result;
+        var guid = em.GetComponentData<PlayerGhost>(player).playerGuid;
+        if (!guid.IsValid) return result;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGraveCD>(), ComponentType.ReadOnly<ClaimedByPlayerGuidCD>()))
+        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                Entity g = ents[i];
+                if (!em.Exists(g)) continue;
+                var claimed = em.GetComponentData<ClaimedByPlayerGuidCD>(g);
+                if (claimed.playerGuid == guid) result.Add(g);
+            }
+        }
+        return result;
+    }
+
+    private static void SnapshotBag(EntityManager em, Entity player, State s)
+    {
+        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int end = AIBody.MainEnd(em, player, buf.Length);
+        if (end <= 10) return;
+        int len = end - 10;
+        if (s.SavedBagSnapshot == null || s.SavedBagSnapshot.Length != len)
+            s.SavedBagSnapshot = new ContainedObjectsBuffer[len];
+        for (int i = 0; i < len; i++)
+            s.SavedBagSnapshot[i] = buf[10 + i];
+    }
+
+    // Zero-dupe restore: restores items ONLY from this AI's own newly-created grave back into its bag [10..MainEnd),
+    // then immediately destroys that grave entity so nothing can duplicate or litter the map.
+    private static bool RestoreFromOwnGrave(World server, Entity player, Entity grave, State s)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(grave) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+        int mainEnd = AIBody.MainEnd(em, player, buf.Length);
+
+        var graveItems = new List<ContainedObjectsBuffer>();
+        if (em.HasBuffer<ContainedObjectsBuffer>(grave))
+        {
+            var gBuf = em.GetBuffer<ContainedObjectsBuffer>(grave, true);
+            for (int i = 0; i < gBuf.Length; i++)
+            {
+                if (gBuf[i].objectID != ObjectID.None)
+                    graveItems.Add(gBuf[i]);
+            }
+        }
+
+        // 1. Place items back into their exact original snapshot slot if that slot is empty
+        int restored = 0;
+        if (s.SavedBagSnapshot != null)
+        {
+            for (int i = 0; i < s.SavedBagSnapshot.Length && 10 + i < mainEnd; i++)
+            {
+                var snap = s.SavedBagSnapshot[i];
+                if (snap.objectID == ObjectID.None) continue;
+                int slot = 10 + i;
+                if (buf[slot].objectID != ObjectID.None) continue;
+
+                int matchIdx = -1;
+                for (int gi = 0; gi < graveItems.Count; gi++)
+                {
+                    if (graveItems[gi].objectID == snap.objectID && graveItems[gi].objectData.variation == snap.objectData.variation)
+                    {
+                        matchIdx = gi;
+                        break;
+                    }
+                }
+                if (matchIdx >= 0)
+                {
+                    buf[slot] = graveItems[matchIdx];
+                    graveItems.RemoveAt(matchIdx);
+                    InvalidateDurabilityLock(player, slot);
+                    restored++;
+                }
+            }
+        }
+
+        // 2. Place any remaining grave items into the next available empty bag slots [10..mainEnd)
+        for (int gi = 0; gi < graveItems.Count; gi++)
+        {
+            for (int slot = 10; slot < mainEnd; slot++)
+            {
+                if (buf[slot].objectID == ObjectID.None)
+                {
+                    buf[slot] = graveItems[gi];
+                    InvalidateDurabilityLock(player, slot);
+                    restored++;
+                    break;
+                }
+            }
+        }
+
+        // 3. Destroy AI's own grave entity immediately (zero duplication, no map clutter)
+        em.DestroyEntity(grave);
+
+        AIPlayerSpikeMod.Log($"KEEP-INVENTORY: '{AIAgent.Cur?.Name}' restored {restored} item(s) and removed own grave.");
+        AIBanter.NotifyRevived(AIAgent.Cur);
+        MaintainDurability(server, player, s);
+        AICharacterStore.SaveFromServer(server, player, "keep-inventory restore");
+        return true;
+    }
+
+    private static void TickKeepInventory(World server, Entity player, float now, State s)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null) return;
+        if (!AIPlayerSpikeMod.IsAiPlayer(player)) return; // Hard guard: never touch Host or non-AI players
+        var em = server.EntityManager;
+        if (!em.Exists(player)) return;
+
+        bool dead = IsPlayerDead(em, player);
+        if (dead)
+        {
+            if (!s.WasDown)
+            {
+                s.WasDown = true;
+                s.DownSince = now;
+                s.PendingGraveCheck = false;
+                if (em.HasComponent<LocalTransform>(player))
+                    s.DownPos = em.GetComponentData<LocalTransform>(player).Position.xz;
+                AIPlayerSpikeMod.Log($"KEEP-INVENTORY: '{AIAgent.Cur?.Name}' went down; bag snapshot locked.");
+            }
+            return;
+        }
+
+        // Just revived after being down
+        if (s.WasDown)
+        {
+            s.WasDown = false;
+            s.PendingGraveCheck = true;
+            s.GraveCheckUntil = now + 1.5f;
+        }
+
+        if (s.PendingGraveCheck)
+        {
+            var own = FindOwnGraves(em, player);
+            for (int i = 0; i < own.Count; i++)
+            {
+                long gk = GraveEntityKey(own[i]);
+                if (!s.KnownPreExistingGraves.Contains(gk))
+                {
+                    RestoreFromOwnGrave(server, player, own[i], s);
+                    s.PendingGraveCheck = false;
+                    s.NextGraveScanAt = now + 1.0f;
+                    return;
+                }
+            }
+            if (now >= s.GraveCheckUntil)
+            {
+                s.PendingGraveCheck = false;
+                s.NextGraveScanAt = now + 1.0f;
+            }
+            return;
+        }
+
+        // Alive and healthy: keep snapshot and pre-existing grave list fresh
+        SnapshotBag(em, player, s);
+        if (now >= s.NextGraveScanAt)
+        {
+            s.NextGraveScanAt = now + 1.0f;
+            s.KnownPreExistingGraves.Clear();
+            var own = FindOwnGraves(em, player);
+            for (int i = 0; i < own.Count; i++)
+                s.KnownPreExistingGraves.Add(GraveEntityKey(own[i]));
+        }
+    }
+
     public static void Tick(World server, Entity player, float now)
     {
         if (!AIPlanner.BridgeDisabled) return;
@@ -279,6 +481,15 @@ public static class AICombatCommander
             s.Announced = true;
             AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: standalone no-bridge mode active for {AIAgent.Cur?.Name} ({ModeText()})");
         }
+        // 0. Post-spawn HP restore (waits for armor/perk buffs to compute effectiveMax)
+        AICharacterStore.TickPostSpawnHpRestore(server, player, now);
+
+        // 0b. AI Keep-Inventory + auto-remove AI's own grave (runs BEFORE AIBrain/AIVitals so no recover_grave triggers)
+        TickKeepInventory(server, player, now, s);
+
+        // 0c. Local party roleplay banter system (1 Hz scan, 0 GC spike)
+        AIBanter.Tick(server, player, now);
+
         // Infinite Durability (anti-decay lock) for this AI companion's own server entity only.
         // Never repairs newly-equipped items (prevents free-repair exploit) and never touches the host or X5MultiPet.
         MaintainDurability(server, player, s);
@@ -297,13 +508,23 @@ public static class AICombatCommander
             var em = server.EntityManager;
             if (IsHostRidingVehicle(em, escortHost, out string rideKind))
             {
+                if (rideKind == "mount" && AIMobilityAssist.TryHandleMountSquad(server, player, escortHost, now))
+                {
+                    if (s.Escorting) { s.Escorting = false; s.EscortKind = ""; }
+                    var curWalk = AIBody.PeekCurrent();
+                    if (curWalk != null && curWalk.Status == SkillStatus.Running) AIBody.Stop(server, player, now, "mount squad");
+                    return;
+                }
                 TickEscort(server, player, escortHost, now, s, rideKind);
                 return;
             }
+            if (AIMobilityAssist.TryHandleAutoDismount(server, player, now))
+                return;
             if (s.Escorting)
             {
                 EndEscort(server, player, now, s);
             }
+            AIMobilityAssist.TickHookshot(server, player, now);
         }
         else if (s.Escorting)
         {
@@ -401,6 +622,7 @@ public static class AICombatCommander
                 var s = StateOf(a);
                 if (TeleportToHost(server, p, host, now, "recall"))
                 {
+                    AIMobilityAssist.Reset(a);
                     s.NextTeleportAt = now + 8f;
                     recalled++;
                 }
@@ -720,6 +942,7 @@ public static class AICombatCommander
         // Legacy Fishing Minigame flag for this body's cast: mirrors the host's own setting (default OFF = Instant Catch).
         { var sf = StateOf(AIAgent.Cur); ci.useFishingMiniGame = sf.FishAssistActive && sf.HostFishMiniGame; }
         if (StateOf(AIAgent.Cur).Escorting) return;
+        if (AIMobilityAssist.ApplyInput(server, player, now, ref ci)) return;
         // Apply Summon Tome windup / release right before AIBody.ApplySecondaryRelease runs in AIPlayerSpikeMod.
         AISummonAssist.ApplyInput(server, player, now, ref ci);
         if (AISummonAssist.IsCasting(AIAgent.Cur)) return;

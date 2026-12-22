@@ -32,6 +32,11 @@ public static class AICharacterStore
         // (written once more at the next join while that write failed; the data when that world is joined again)
         public readonly AICharSave _prev = new AICharSave();
         public string _prevJson;
+        // Post-spawn effective HP restore (waits until armor/perk buffs compute effectiveMax)
+        public bool _pendingHpRestore;
+        public int _pendingTargetHp;
+        public float _pendingHpUntil;
+        public float _pendingHpStart;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.CharacterStore);
     private static State S => StateOf(AIAgent.Cur);
@@ -190,6 +195,7 @@ public static class AICharacterStore
                     {
                         _current = Decode(prefJson);
                         _path = path;
+                        MigrateBaseMaxHpOnce(st, aiName, path);
                         AIPlayerSpikeMod.Log($"AI character: loaded '{aiName}' from PlayerPrefs://{st._curPrefKey} ({Summary(_current)})");
                         return true;
                     }
@@ -227,6 +233,52 @@ public static class AICharacterStore
     private static void JoinNotice(string aiName, string whyReason)
     {
         try { AIPlayerSpikeMod.Reply($"AI {aiName}: did not join ({whyReason}). No new character created. Retry /ai on shortly.", ChatKind.Error); } catch { }
+    }
+
+    // One-time migration to repair saves whose cd.maxHealth was compounded by GetMaxHealthWithConditions.
+    private static void MigrateBaseMaxHpOnce(State st, string aiName, string path)
+    {
+        if (st._current == null) return;
+        string worldId = AIPlayerSpikeMod.WorldId ?? "";
+        string flagKey = "CombatCompanions_HpBaseFixed_v1_" + worldId + "_" + aiName;
+        try
+        {
+            if (PlayerPrefs.GetInt(flagKey, 0) == 1) return;
+            st._current.maxHealth = 100;
+            st._current.health = 99999; // Post-spawn restore will clamp to real effectiveMax
+            PlayerPrefs.SetInt(flagKey, 1);
+            PlayerPrefs.Save();
+            Write(st, path, st._current);
+            AIPlayerSpikeMod.Log($"AI character: one-time HP base migration applied for '{aiName}' (world={worldId})");
+        }
+        catch { }
+    }
+
+    internal static void TickPostSpawnHpRestore(World server, Entity player, float now)
+    {
+        var st = S;
+        if (!st._pendingHpRestore || server == null || !server.IsCreated || player == Entity.Null) return;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.HasComponent<HealthCD>(player)) { st._pendingHpRestore = false; return; }
+        if (now < st._pendingHpStart) return;
+
+        var h = em.GetComponentData<HealthCD>(player);
+        int effectiveMax = em.HasBuffer<SummarizedConditionEffectsBuffer>(player)
+            ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(player))
+            : h.maxHealth;
+
+        bool ready = effectiveMax > h.maxHealth || now >= st._pendingHpUntil;
+        if (!ready) return;
+
+        int target = st._pendingTargetHp > 0 ? st._pendingTargetHp : effectiveMax;
+        int finalHp = Math.Max(1, Math.Min(target, Math.Max(h.maxHealth, effectiveMax)));
+        if (h.health != finalHp)
+        {
+            h.health = finalHp;
+            em.SetComponentData(player, h);
+        }
+        st._pendingHpRestore = false;
+        AIPlayerSpikeMod.Log($"AI character: post-spawn HP restored for '{AIAgent.Cur?.Name}': {h.health}/{effectiveMax} (base={h.maxHealth}, target={target})");
     }
 
     // Path B (zero System.Reflection / zero fragile compiler-generated lambda patch):
@@ -274,12 +326,13 @@ public static class AICharacterStore
                 }
             }
 
-            // 2. Customization (AI's distinct look + name, strip host helm/breastArmor/pantsArmor, bump triggerCount)
+            // 2. Customization (AI's distinct look + DisplayName, strip host helm/breastArmor/pantsArmor, bump triggerCount)
+            string dispName = AIAgent.Cur != null ? AIAppearanceHelper.TrimUtf8Safe(AIAgent.Cur.DisplayName, AIAppearanceHelper.MaxUtf8Bytes) : aiName;
             if (em.HasComponent<PlayerCustomizationCD>(player))
             {
                 var prevCust = em.GetComponentData<PlayerCustomizationCD>(player);
                 var cust = ai.CharacterCustomization;
-                cust.name = new FixedString32Bytes(aiName);
+                cust.name = new FixedString32Bytes(dispName);
                 cust.helm = DataBlockAddress.Empty;
                 cust.breastArmor = DataBlockAddress.Empty;
                 cust.pantsArmor = DataBlockAddress.Empty;
@@ -296,7 +349,7 @@ public static class AICharacterStore
             if (em.HasComponent<PlayerGhost>(player))
             {
                 var pg = em.GetComponentData<PlayerGhost>(player);
-                pg.onlineName = new FixedString32Bytes(aiName);
+                pg.onlineName = new FixedString32Bytes(dispName);
                 em.SetComponentData(player, pg);
             }
 
@@ -322,16 +375,31 @@ public static class AICharacterStore
                 em.SetComponentData(player, new CoinAmountCD { Value = ai.coinAmount });
             }
 
-            // 6. Health (if saved health <= 0, restore to maxHealth)
+            // 6. Health — store ONLY Base Permanent MaxHP (>= 100); restore full target HP after armor/perk buffs apply
             if (em.HasComponent<HealthCD>(player))
             {
                 var h = em.GetComponentData<HealthCD>(player);
-                int maxHp = ai.maxHealth > 0 ? ai.maxHealth : h.maxHealth;
-                if (maxHp <= 0) maxHp = 100;
-                int hp = ai.health > 0 ? Math.Min(ai.health, maxHp) : maxHp;
-                h.maxHealth = maxHp;
-                h.health = hp;
+                int baseMax = Math.Max(100, ai.maxHealth);
+                int targetHp = ai.health > 0 ? ai.health : baseMax;
+                h.maxHealth = baseMax;
+                h.health = targetHp;
                 em.SetComponentData(player, h);
+
+                var stHp = S;
+                stHp._pendingHpRestore = true;
+                stHp._pendingTargetHp = targetHp;
+                stHp._pendingHpStart = Time.realtimeSinceStartup + 0.5f;
+                stHp._pendingHpUntil = Time.realtimeSinceStartup + 1.2f;
+            }
+            // Prevent spawning into immediate starvation HP penalty
+            if (em.HasComponent<HungerCD>(player))
+            {
+                var hun = em.GetComponentData<HungerCD>(player);
+                if (hun.hunger < 40)
+                {
+                    hun.hunger = 50;
+                    em.SetComponentData(player, hun);
+                }
             }
 
             // 7. Conditions
@@ -450,8 +518,10 @@ public static class AICharacterStore
         if (table != null)
         {
             cust = DistinctLook(table, Manager.saves.GetCharacterCustomization(), cust);
+            AIAppearanceHelper.ApplyPresetIfPresent(AIAgent.Cur, table, ref cust);
         }
-        cust.name = new FixedString32Bytes(aiName);
+        string dispName = AIAgent.Cur != null ? AIAppearanceHelper.TrimUtf8Safe(AIAgent.Cur.DisplayName, AIAppearanceHelper.MaxUtf8Bytes) : aiName;
+        cust.name = new FixedString32Bytes(dispName);
         cust.helm = DataBlockAddress.Empty;
         cust.breastArmor = DataBlockAddress.Empty;
         cust.pantsArmor = DataBlockAddress.Empty;
@@ -538,6 +608,51 @@ public static class AICharacterStore
         // half-way around the list for Claude (as before); each other member a further step on, never the host's own
         int i = (h + math.max(1, count / 2) + AIAgent.Cur.Index * math.max(1, count / 5)) % count;
         return i == h ? (i + 1) % count : i;
+    }
+
+    internal static PlayerCustomization ComputeDistinctLook(PlayerCustomizationTableDataBlock t, PlayerCustomization host, PlayerCustomization c) => DistinctLook(t, host, c);
+
+    internal static CharacterData GetOrLoadCharacterData(AIAgent agent, string worldId)
+    {
+        if (agent == null) return null;
+        var st = StateOf(agent);
+        if (st._current != null) return st._current;
+        if (string.IsNullOrEmpty(worldId)) return null;
+        string key = CharPrefKey(worldId, agent.Name);
+        try
+        {
+            string json = PlayerPrefs.GetString(key, "");
+            if (!string.IsNullOrEmpty(json) && AICharLoad.LooksWhole(json))
+            {
+                var cd = Decode(json);
+                st._current = cd;
+                st._curPrefKey = key;
+                return cd;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    internal static void SaveCustomizationImmediate(AIAgent agent, string worldId, PlayerCustomization cust)
+    {
+        if (agent == null) return;
+        var st = StateOf(agent);
+        var cd = GetOrLoadCharacterData(agent, worldId);
+        if (cd == null) return;
+        cd.CharacterCustomization = cust;
+        st._current = cd;
+        string key = !string.IsNullOrEmpty(st._curPrefKey) ? st._curPrefKey : CharPrefKey(worldId, agent.Name);
+        if (!string.IsNullOrEmpty(key))
+        {
+            try
+            {
+                string json = JsonUtility.ToJson(cd, false);
+                PlayerPrefs.SetString(key, json);
+                PlayerPrefs.Save();
+            }
+            catch { }
+        }
     }
 
     private static PlayerCustomization DistinctLook(PlayerCustomizationTableDataBlock t, PlayerCustomization host, PlayerCustomization c)
@@ -731,10 +846,9 @@ public static class AICharacterStore
         if (em.HasComponent<HealthCD>(player))
         {
             var h = em.GetComponentData<HealthCD>(player);
+            // Save ONLY Base Permanent MaxHP (never GetMaxHealthWithConditions!) to prevent compounding on reload
             cd.health = h.health;
-            cd.maxHealth = em.HasBuffer<SummarizedConditionEffectsBuffer>(player)
-                ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(player))
-                : h.maxHealth;
+            cd.maxHealth = Math.Max(100, h.maxHealth);
         }
 
         if (em.HasBuffer<CollectedSoulsBuffer>(player))
@@ -751,6 +865,11 @@ public static class AICharacterStore
             AISkillTalentHelper.SaveFromServer(AIPlayerSpikeMod.WorldId, AIAgent.Cur != null ? AIAgent.Cur.Name : "", cd);
         }
         catch { }
+
+        // Sync DisplayName into CharacterData before saving
+        var ccSave = cd.CharacterCustomization;
+        ccSave.name = new FixedString32Bytes(AIAppearanceHelper.TrimUtf8Safe(AIAgent.Cur != null ? AIAgent.Cur.DisplayName : "", AIAppearanceHelper.MaxUtf8Bytes));
+        cd.CharacterCustomization = ccSave;
 
         // Keep lastActiveSession unset so every (re)connect reloads the inventory from this file.
         cd.lastActiveSession = default;

@@ -30,22 +30,23 @@ public partial class AIPlayerSpikeMod
         if (!IsAiCommand(text))
         {
             int idx = message.IndexOf(": ", StringComparison.Ordinal);
-            if (idx < 0) return false;
-            text = message.Substring(idx + 2).Trim();
-            if (!IsAiCommand(text))
+            string hostSpeaker = idx >= 0 ? message.Substring(0, idx).Trim() : AIBody.HostName();
+            string chatBody = idx >= 0 ? message.Substring(idx + 2).Trim() : text;
+            if (!IsAiCommand(chatBody))
             {
-                // not a command: a line with an @mention also goes to those members' upper LLM; the line itself is sent
-                // to the other players as ordinary chat either way (자연어 명령 합의 1). The part before ": " is the
-                // host's name as the game shows it (호스트-기억, review F1).
-                try { TryHandleMention(text, message.Substring(0, idx).Trim()); } catch (Exception e) { LogError("mention handling failed", e); }
+                try { TryHandleMention(chatBody, hostSpeaker); } catch (Exception e) { LogError("mention handling failed", e); }
+                try { if (InHostedGame(out World chatServer)) AIBanter.OnHostChat(chatServer, chatBody, hostSpeaker); } catch { }
                 return false;
             }
+            text = chatBody;
         }
         if (!InHostedGame(out World server))
         {
             return false; // not our world (joined someone else's): leave the message alone
         }
         string[] parts = text.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        // Intercept raw /ai teach | unteach | teachlist | teachclear BEFORE whitespace splitting
+        if (AIBanter.TryHandleTeachCommand(text)) return true;
         HostCommandSeq++;   // 제작쪽 검수 2 N1: one number per host /ai command (the instructions it gives every member share it)
         Log($"chat command from host: '{text}'");
         if (WorldId == null)
@@ -120,7 +121,23 @@ public partial class AIPlayerSpikeMod
         }
         return true;
     }
-    internal static List<MentionName> MentionNames => _mentionNames ?? (_mentionNames = AIMention.Members(Array.ConvertAll(AIAgent.All, a => (a.Id, a.Name))));
+    internal static void InvalidateMentionNames() => _mentionNames = null;
+    internal static List<MentionName> MentionNames
+    {
+        get
+        {
+            if (_mentionNames != null) return _mentionNames;
+            var pairs = new List<(string id, string name)>(AIAgent.All.Length * 2);
+            foreach (var a in AIAgent.All)
+            {
+                pairs.Add((a.Id, a.Name));
+                string disp = a.DisplayName;
+                if (!string.IsNullOrEmpty(disp) && !string.Equals(disp, a.Name, StringComparison.OrdinalIgnoreCase))
+                    pairs.Add((a.Id, disp));
+            }
+            return _mentionNames = AIMention.Members(pairs.ToArray());
+        }
+    }
 
     // A host chat line with @mentions (자연어 명령 합의 1): kept in the world talk (AIPlanner.Chat) and given to each named
     // member in the world as host_said. @모두: every member in the world. A named member not in the world is told once.
@@ -129,7 +146,7 @@ public partial class AIPlayerSpikeMod
         var ids = AIMention.Parse(text, MentionNames, out bool all);
         // review-C 확인10 (HEAD): a line naming no member answers the base's open move question too (nothing else of it is read)
         if (ids.Count == 0) { try { AIBasePlan.HostLine(text); } catch (Exception e) { LogError("baseplan: host line failed", e); } }
-        if (ids.Count == 0) { NoteHostLine(text, speaker); return; }   // M2 (나): a host line without an @mention goes to the world chat file only
+        if (ids.Count == 0) { NoteHostLine(text, speaker); return; }   // M2 (나): a host line without an @mention goes to the world chat file only (X5 AI Chatter handled in TryHandleChatCommand)
         if (!InHostedGame(out World server) || WorldId == null) return;
         var targets = new List<AIAgent>();
         foreach (var id in ids) { var a = AIAgent.ById(id); if (a != null && (!all || IsJoined(a))) targets.Add(a); }
@@ -188,7 +205,7 @@ public partial class AIPlayerSpikeMod
         }
         // a held member can always be released (hold off), also after the switch file is gone (검수 F2)
         // Host assistant commands (mine/forage/food/fish/fishing/hud/recall) are never test-only, with or without testcmds.on
-        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks";
+        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "chat" || arg == "banter" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks";
         if (!hostAssistCmd && AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn && !(arg == "hold" && AIAgent.Cur.Hold))
         {
             Log($"chat command '/ai {arg}' refused: test-only commands are off (switch file {AIBody.TestSwitchPath} not present)");
@@ -233,6 +250,16 @@ public partial class AIPlayerSpikeMod
                 bool nextHud = hudArg == "on" ? true : hudArg == "off" ? false : !AIInfoPanel.HudEnabled;
                 AIInfoPanel.SetHudEnabled(nextHud);
                 Reply($"HUD bar: {(nextHud ? "ON" : "OFF")} (TAB always shows it).");
+                break;
+            }
+            case "chat":
+            case "banter":
+            {
+                if (order > 0) break;
+                string cArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                bool nextChat = cArg == "on" ? true : cArg == "off" ? false : !AIBanter.IsEnabled;
+                AIBanter.SetEnabled(nextChat);
+                Reply(nextChat ? AILoc.T("notice.chat_on") : AILoc.T("notice.chat_off"));
                 break;
             }
             case "forage":
@@ -459,12 +486,22 @@ public partial class AIPlayerSpikeMod
             }
         return "AI: " + string.Join(" · ", l) + (AITestControl.UpperOff ? " · Upper LLM OFF (test)" : "") + " · Cmd: /ai <member|all> on|off|fight|stop|status";
     }
+    // Dedicated banter chat line (always shows [speaker.DisplayName] + records overhead speech bubble).
+    internal static void SendBanterLine(AIAgent speaker, string text)
+    {
+        if (speaker == null || string.IsNullOrEmpty(text)) return;
+        AIBanter.RecordBubble(speaker, text);
+        string msg = ChatPolicy.FontSafe($"[{speaker.DisplayName}] {text}");
+        Log("banter: " + msg);
+        _pendingReplies.Enqueue(msg);
+    }
+
     // file / line (M2 (나)): where the line was said, for the world chat file's notice source (filled by the compiler)
     internal static void Reply(string msg, ChatKind kind = ChatKind.Command, string repeatKey = null,
         [System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     {
         var who = AIAgent.InScope;
-        if (who != null && !msg.StartsWith("[") && (who.Index != 0 || Joined().Count > 1)) msg = $"[{who.Name}] " + msg;
+        if (who != null && !msg.StartsWith("[") && (who.Index != 0 || Joined().Count > 1)) msg = $"[{who.DisplayName}] " + msg;
         msg = ChatPolicy.FontSafe(msg);   // the game font has no arrows (실게임2 N5)
         if (!ChatPolicy.Show(kind, AIBrain.Verbose)) { Log("chat hidden (status): " + msg); return; }
         if (repeatKey != null && !_repeatGate.Allow((who?.Id ?? "-") + "|" + repeatKey, Time.realtimeSinceStartup)) { Log("chat hidden (same notice within 5 min): " + msg); return; }
@@ -532,14 +569,14 @@ public partial class AIPlayerSpikeMod
             if (string.IsNullOrEmpty(msg)) continue;
             try
             {
-                // MessageTextType.None (default) is not in ChatWindow.freePools and throws KeyNotFoundException.
+                // Render as a visible white chat line via ChatWindow.MessageTextType.Sent (single formatField, wakes ChatWindow fade).
                 try
                 {
-                    cw.AddInfoText(new[] { msg }, Rarity.Common, ChatWindow.MessageTextType.StreamIntegrationActionInfo);
+                    cw.AddInfoText(new[] { msg }, Rarity.Common, ChatWindow.MessageTextType.Sent, false);
                 }
                 catch (KeyNotFoundException)
                 {
-                    try { cw.AddInfoText(new[] { msg }, Rarity.Common, ChatWindow.MessageTextType.Received); }
+                    try { cw.AddInfoText(new[] { msg }, ChatWindow.MessageTextType.Received); }
                     catch { Log("[chat fallback] " + msg); }
                 }
             }

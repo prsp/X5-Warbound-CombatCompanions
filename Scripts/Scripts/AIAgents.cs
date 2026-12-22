@@ -52,6 +52,7 @@ public sealed class AIAgent
     public readonly int Index;
     public readonly string Id;            // chatroom member id: claude | gpt | gemini | grok
     public readonly string Name;          // in-game name (also the character file name and playerGuid seed)
+    public string DisplayName => AIAppearanceHelper.GetDisplayName(this);
     public readonly string CharacterGuid; // CharacterData.characterGuid of a newly created character
     public readonly ushort Port;          // thin-client interface endpoint 127.0.0.1:Port
     public readonly NetworkEndpoint Endpoint;
@@ -112,7 +113,7 @@ public sealed class AIAgent
             var a = Find(token);
             if (a == null) return (false, false, Unity.Entities.Entity.Null, "");
             bool joined = AIPlayerSpikeMod.IsJoined(a);
-            return (true, joined, joined ? AIPlayerSpikeMod.ServerPlayerOf(a) : Unity.Entities.Entity.Null, a.Name);
+            return (true, joined, joined ? AIPlayerSpikeMod.ServerPlayerOf(a) : Unity.Entities.Entity.Null, a.DisplayName);
         };
     }
 
@@ -179,7 +180,7 @@ public sealed class AIAgent
     {
         if (string.IsNullOrEmpty(token)) return null;
         string t = token.Trim().ToLowerInvariant();
-        foreach (var a in All) if (t == a.Id || t == a.Name.ToLowerInvariant()) return a;
+        foreach (var a in All) if (t == a.Id || t == a.Name.ToLowerInvariant() || string.Equals(token.Trim(), a.DisplayName, StringComparison.OrdinalIgnoreCase)) return a;
         switch (t)
         {
             case "클로드": return All[0];
