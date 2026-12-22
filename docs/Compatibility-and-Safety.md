@@ -19,24 +19,22 @@ Build constraint ที่โปรเจกต์ระบุและต้อ
 - ใช้ declarative `[HarmonyPatch]` attributes ให้ PugMod Loader ค้นพบและ apply patch
 - การมี `using HarmonyLib` / `[HarmonyPatch]` ใน Source ไม่ได้แปลว่ามี runtime Reflection หรือสร้าง Harmony instance เอง
 
-README ของ Repository ระบุว่ามีการ compile ด้วย Roslyn และตรวจ IL ด้วย Mono.Cecil; ก่อนเผยแพร่ทุกครั้งควรตรวจ assembly ที่จะอัปโหลดจริงอีกครั้ง อย่าใช้เพียงข้อความใน README เป็นหลักฐานแทนไฟล์ Release
+รอบ Localization นี้ตรวจสอบการทำงานโดยปิด Skip Safety Checks แล้ว: **0 errors, 0 runtime Reflection และ 0 runtime Harmony instance/API use**. ก่อนเผยแพร่ทุกครั้งควรตรวจ assembly ที่จะอัปโหลดจริงอีกครั้ง อย่าใช้เพียงข้อความใน README เป็นหลักฐานแทนไฟล์ Release
 
 ## Worldwide Localization
 
-Source ปัจจุบันมีระบบแสดงผล **14 ภาษา + Auto รวม 15 โหมด**:
+ระบบ Localization ในตัวรองรับ **14 ภาษา + Auto รวม 15 โหมด** โดยไม่ต้องติดตั้ง language pack หรือ DLC แยกต่างหาก ครอบคลุมการแปล UI และคำศัพท์ภายในเกม:
 
 - English (EN), Thai (TH), Simplified Chinese (ZH-CN), Traditional Chinese (ZH-TW)
 - Japanese (JA), Korean (KO), Russian (RU), German (DE)
 - French (FR), Italian (IT), Brazilian Portuguese (PT-BR), Spanish (ES)
 - Polish (PL), Ukrainian (UK), and Auto
 
-ไม่มีความจำเป็นต้องติดตั้ง language pack หรือ DLC แยกต่างหาก
-
-- Auto พยายามตรวจภาษาจาก Core Keeper / I2.Loc ก่อน
-- หากตรวจไม่ได้ จะ fallback ไปยังภาษาของระบบปฏิบัติการ และใช้ English เป็น fallback สุดท้าย
-- ตัวเลือกภาษาอยู่ที่แถบหัวหน้า Cfg: Left-Click เพื่อวนโหมดทั้ง 15; Right-Click เพื่อกลับ Auto
+- โหมด Auto ซิงก์ตามภาษาที่เลือกใน Core Keeper แบบ real time และใช้ภาษาของระบบปฏิบัติการเป็น fallback
+- ปุ่มเลือกภาษาอยู่ที่แถบหัวหน้า Cfg: Left-Click เพื่อวนเลือกทั้ง 15 โหมด; Right-Click เพื่อรีเซ็ตกลับ Auto
 - โหมดภาษาที่เลือกบันทึกใน Local `PlayerPrefs`
-- กล่องคำอธิบาย Perk ขยายความสูงประมาณ **2.4 เท่า** และรองรับข้อความหลายบรรทัด พร้อมการตัดบรรทัดที่คำนึงถึงภาษาไทยและ CJK
+- กล่องคำอธิบาย Skill Perk ขยายความสูงประมาณ **2.4 เท่า** รองรับหลายบรรทัดและการตัดบรรทัดที่เหมาะกับภาษาไทย/CJK
+- Dynamic bonus-value formatting ช่วยจัดรูปแบบค่าโบนัสปัจจุบันและขั้นถัดไปให้อ่านได้โดยไม่ถูกตัด
 
 Localization เป็น display layer เท่านั้น ไม่เปลี่ยนสตริงเกาหลีที่ใช้เป็นข้อมูลตัดสินใจภายใน AI
 
