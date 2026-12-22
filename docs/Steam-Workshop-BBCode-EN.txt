@@ -5,13 +5,13 @@ Still mining and getting wrecked by bosses alone? X5 Warbound brings up to four 
 
 [b]100% local. Offline-first. No external AI Bridge, Node.js, or API keys.[/b]
 
-[h2]🌍 NEW: Worldwide Localization[/h2]
+[h2]🌍 Worldwide 14-Language Support + Auto[/h2]
 [list]
-[*][b]14 built-in languages + Auto (15 modes):[/b] EN, TH, ZH-CN, ZH-TW, JA, KO, RU, DE, FR, IT, PT-BR, ES, PL, UK.
-[*]No separate language packs or DLC required.
-[*][b]Cfg language switcher:[/b] Left-Click to cycle through all 15 modes; Right-Click to reset to Auto.
-[*][b]Auto mode:[/b] Detects the game's language first, then the operating-system language, with English as the final fallback.
-[*][b]Expanded perk descriptions:[/b] approximately 2.4x taller, multi-line display with Thai/CJK-safe wrapping.
+[*][b]All-in-one localization — no separate packs or DLC:[/b] full UI and game-term translation for English, Thai, Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, French, Italian, Brazilian Portuguese, Spanish, Polish, and Ukrainian.
+[*][b]Smart Auto-Detection:[/b] syncs with your Core Keeper language setting in real time, with operating-system language fallback.
+[*][b]Quick language switch:[/b] Cfg header button — Left-Click to cycle through all 15 modes; Right-Click to reset to Auto.
+[*][b]Expanded Skill Perk descriptions:[/b] approximately 2.4× taller with multi-line Thai/CJK-safe wrapping and dynamic bonus-value formatting, keeping current and next-rank values readable without cutoff.
+[*][b]Steam Workshop-safe:[/b] verified with Skip Safety Checks OFF (0 errors, 0 runtime Reflection / Harmony).
 [/list]
 
 [h2]⚔️ Your AI Party[/h2]
