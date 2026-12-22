@@ -68,9 +68,51 @@ public class AIObservation
         o.grid = null; o.gridLayers = null;
     }
 
+    // Per-frame observation cache (main thread only, cleared every new Time.frameCount).
+    // Avoids repeating world EntityQueries 9-12x in the same frame when AIMemory, AIVitals & AIBrain observe the same AI.
+    private static int _cacheFrame = -1;
+    private static readonly Dictionary<int, AIObservation> _cacheNoTiles = new Dictionary<int, AIObservation>(8);
+    private static readonly Dictionary<int, AIObservation> _cacheWithTiles = new Dictionary<int, AIObservation>(8);
+
     // 3-지연.md: timed for the frame profiler (AIFrameProf)
     public static AIObservation Take(World server, Entity player, bool withTiles, bool grid = false)
-    { using (AIFrameProf.S(withTiles ? "observe.tiles" : "observe")) return TakeImpl(server, player, withTiles, grid); }
+    {
+        int frame = Time.frameCount;
+        if (frame != _cacheFrame)
+        {
+            _cacheFrame = frame;
+            _cacheNoTiles.Clear();
+            _cacheWithTiles.Clear();
+        }
+        if (!grid)
+        {
+            if (!withTiles)
+            {
+                if (_cacheNoTiles.TryGetValue(player.Index, out var cached)) return cached;
+                if (_cacheWithTiles.TryGetValue(player.Index, out var cachedTiles))
+                {
+                    var stripped = cachedTiles.WithoutTiles();
+                    _cacheNoTiles[player.Index] = stripped;
+                    return stripped;
+                }
+            }
+            else if (_cacheWithTiles.TryGetValue(player.Index, out var cachedTiles))
+            {
+                return cachedTiles;
+            }
+        }
+
+        AIObservation result;
+        using (AIFrameProf.S(withTiles ? "observe.tiles" : "observe"))
+            result = TakeImpl(server, player, withTiles, grid);
+
+        if (!grid)
+        {
+            if (withTiles) _cacheWithTiles[player.Index] = result;
+            else _cacheNoTiles[player.Index] = result;
+        }
+        return result;
+    }
     private static AIObservation TakeImpl(World server, Entity player, bool withTiles, bool grid)
     {
         var em = server.EntityManager;
@@ -117,17 +159,21 @@ public class AIObservation
             }
         }
 
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<EnemyCD>(),
+            ComponentType.ReadOnly<HealthCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.Exclude<Disabled>()))
         using (var ents = q.ToEntityArray(Allocator.Temp))
         {
             foreach (var e in ents)
             {
+                float3 p = em.GetComponentData<LocalTransform>(e).Position;
+                if (!AIVision.CanSee(o.pos, p.xz)) continue;
                 var h = em.GetComponentData<HealthCD>(e);
                 if (h.health <= 0) continue;
                 if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
                 if (!AIEnemyFilter.IsHostileEnemy(em, e, player)) continue;
-                float3 p = em.GetComponentData<LocalTransform>(e).Position;
-                if (!AIVision.CanSee(o.pos, p.xz)) continue;
                 o.enemies.Add(new SeenEnemy
                 {
                     entity = e,
@@ -138,7 +184,11 @@ public class AIObservation
         }
         o.enemies.Sort((a, b) => a.dist.CompareTo(b.dist));
 
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<ContainedObjectsBuffer>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<PickUpItemCD>(),
+            ComponentType.ReadOnly<ContainedObjectsBuffer>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.Exclude<Disabled>()))
         using (var ents = q.ToEntityArray(Allocator.Temp))
         {
             foreach (var e in ents)
@@ -157,13 +207,21 @@ public class AIObservation
         if (em.HasComponent<AutoPickUpItemCD>(player)) o.pickupDistance = em.GetComponentData<AutoPickUpItemCD>(player).pickupDistance;
 
         // Placed/natural objects with a physics collider (things a player bumps into), excluding players, enemies,
-        // dropped items and tiles.
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly<PhysicsCollider>()))
+        // dropped items, tiles, and disabled entities at the archetype query level.
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<ObjectDataCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.ReadOnly<PhysicsCollider>(),
+            ComponentType.Exclude<PlayerGhost>(),
+            ComponentType.Exclude<EnemyCD>(),
+            ComponentType.Exclude<PickUpItemCD>(),
+            ComponentType.Exclude<TileCD>(),
+            ComponentType.Exclude<Disabled>()))
         using (var ents = q.ToEntityArray(Allocator.Temp))
         {
             foreach (var e in ents)
             {
-                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e)) continue;
+                if (e == player) continue;
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
                 if (!AIVision.CanSee(o.pos, p.xz)) continue;
                 bool breakable = em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health > 0 && !em.HasBuffer<CanCraftObjectsBuffer>(e)

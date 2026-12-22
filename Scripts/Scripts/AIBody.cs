@@ -423,14 +423,23 @@ public static partial class AIBody
             }
             try { AITunnel.RecordHeld(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("tunnel: tool bonus record failed", e); }
         }
-        try { AITravel.ObserveView(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("travel: observe failed", e); }
-        try { AIMemory.Observe(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("memory: observe failed", e); }
+        int slotPhase = (AIAgent.Cur != null ? AIAgent.Cur.Index : 0) & 3;
+        int fc = Time.frameCount;
+        bool myQuarterFrame = (fc & 3) == slotPhase;
+        if (myQuarterFrame)
+        {
+            try { AITravel.ObserveView(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("travel: observe failed", e); }
+            try { AIMemory.Observe(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("memory: observe failed", e); }
+        }
         try { RootPull.Frame(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("root pull: frame failed", e); }   // rootfast: the cut roots' drops landing, their late note and timing lines
         try { using (AIFrameProf.S("vitals")) AIVitals.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: tick failed", e); }
         // the base quick stack's own tick: whatever the planner, a fight or a new goal does, its landing is read and its locks come off
         try { using (AIFrameProf.S("quickstack")) AIQuickStack.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("quickstack: tick failed", e); }
-        try { using (AIFrameProf.S("planner")) AIPlanner.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tick failed", e); }
-        try { using (AIFrameProf.S("share")) AIShare.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: tick failed", e); }   // 공용생활 (design.md 1-6, M6): publish right after the planner
+        if (!AIPlanner.BridgeDisabled || (fc & 15) == (slotPhase * 4))
+        {
+            try { using (AIFrameProf.S("planner")) AIPlanner.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tick failed", e); }
+            try { using (AIFrameProf.S("share")) AIShare.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: tick failed", e); }   // 공용생활 (design.md 1-6, M6): publish right after the planner
+        }
 
         // Discard frame input if the skill that produced it was stopped, replaced, or moved into a closing tail during this tick.
         if (AIWalkStepRules.ShouldDropFrameInput(ranSkill != null, ReferenceEquals(Current, ranSkill), Current != null && Current.Status == SkillStatus.Running, ranTail, S.tailOn))

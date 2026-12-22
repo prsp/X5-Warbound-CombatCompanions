@@ -962,12 +962,16 @@ public static class AICombatCommander
             s.HostMoveSpeedForMine = 0f;
         }
 
+        // Idle throttle: avoid running HasNearbyEnemy EntityQuery every frame when not actively mining.
+        if (!s.MineAssistActive && now < s.NextMineCheckAt) return false;
+
         // 1. Combat priority: if any live enemy is nearby, immediately cancel Mining Assist and resume CombatAssist.
         if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
         {
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
                 AIBody.Stop(server, player, now, "mining assist paused: enemy nearby", hard: true);
             s.MineAssistActive = false;
+            s.NextMineCheckAt = now + 0.8f;
             return false;
         }
 
@@ -977,6 +981,7 @@ public static class AICombatCommander
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
                 AIBody.Stop(server, player, now, "mining assist paused: host moved away (leash)", hard: true);
             s.MineAssistActive = false;
+            s.NextMineCheckAt = now + 0.8f;
             return false;
         }
 
@@ -1078,6 +1083,7 @@ public static class AICombatCommander
 
                 float2 relFromHost = new float2(dx, dy);
                 float distFromMe = math.distance(mePos, new float2(p.x, p.y));
+                if (distFromMe > 6.5f) continue;
                 float align = math.dot(math.normalizesafe(relFromHost, float2.zero), mySectorDir); // -1..+1
                 // Prefer: natural ore nodes, closer to this AI, and aligned with this AI's formation sector.
                 float score = (isOre ? 0f : 18f) + distFromMe * 1.4f + (1f - align) * 4.5f;
@@ -1099,6 +1105,9 @@ public static class AICombatCommander
 
         // Only take over if not actively running CombatScriptSkill or EatSkill (never interrupt chewing food!)
         if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
+            return false;
+        // Start hysteresis: require no enemy within 11.5f (cancel threshold is 10.0f) to prevent start/cancel flapping.
+        if (HasNearbyEnemy(em, player, mePos, hostPos, 11.5f))
             return false;
 
         s.MineAssistActive = true;
@@ -1136,18 +1145,21 @@ public static class AICombatCommander
     private static bool HasNearbyEnemy(EntityManager em, Entity player, float2 mePos, float2 hostPos, float range)
     {
         float r2 = range * range;
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<EnemyCD>(),
+            ComponentType.ReadOnly<HealthCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.Exclude<Disabled>()))
         using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
         {
             for (int i = 0; i < ents.Length; i++)
             {
                 var e = ents[i];
-                if (!em.Exists(e) || em.HasComponent<Disabled>(e)) continue;
+                float2 p = em.GetComponentData<LocalTransform>(e).Position.xz;
+                if (math.distancesq(p, mePos) > r2 && math.distancesq(p, hostPos) > r2) continue;
                 if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
                 if (!AIEnemyFilter.IsHostileEnemy(em, e, player)) continue;
-                float2 p = em.GetComponentData<LocalTransform>(e).Position.xz;
-                if (math.distancesq(p, mePos) <= r2 || math.distancesq(p, hostPos) <= r2)
-                    return true;
+                return true;
             }
         }
         return false;
@@ -1236,12 +1248,16 @@ public static class AICombatCommander
             s.HostMoveSpeedForMine = 0f;
         }
 
+        // Idle throttle: avoid running HasNearbyEnemy EntityQuery every frame when not actively foraging.
+        if (!s.ForageAssistActive && now < s.NextForageCheckAt) return false;
+
         // Priority 1: Combat — immediately cancel foraging if a live hostile enemy is within 10 tiles.
         if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
         {
             if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
                 AIBody.Stop(server, player, now, "forage assist paused: enemy nearby", hard: true);
             s.ForageAssistActive = false;
+            s.NextForageCheckAt = now + 0.9f;
             return false;
         }
 
@@ -1251,6 +1267,7 @@ public static class AICombatCommander
             if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
                 AIBody.Stop(server, player, now, "forage assist paused: host moved away (leash)", hard: true);
             s.ForageAssistActive = false;
+            s.NextForageCheckAt = now + 0.9f;
             return false;
         }
 
@@ -1354,7 +1371,7 @@ public static class AICombatCommander
                 if (!AIBody.BagHasRoomFor(server, player, fs.food)) continue;
 
                 float distMe = math.distance(mePos, p);
-                if (distMe > 7.5f) continue;
+                if (distMe > 6.5f) continue;
                 float2 relHost = p - hostPos;
                 float align = math.dot(math.normalizesafe(relHost, float2.zero), mySectorDir);
                 float score = distMe * 1.3f + (1f - align) * 3.5f;
@@ -1372,6 +1389,9 @@ public static class AICombatCommander
             s.ForageAssistActive = false;
             return false;
         }
+        // Start hysteresis: require no enemy within 11.5f (cancel threshold is 10.0f).
+        if (HasNearbyEnemy(em, player, mePos, hostPos, 11.5f))
+            return false;
 
         s.ForageAssistActive = true;
         s.ForageTargetEntity = bestEnt;

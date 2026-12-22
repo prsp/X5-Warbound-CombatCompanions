@@ -198,22 +198,29 @@ public static partial class AIBrain
         using (AIFrameProf.S("cand.healing")) b.Healing();
         yield return R2Split;
         using (AIFrameProf.S("cand.food")) b.Food();
-        AIFrameProf.Phase = "cands:walls"; yield return 1;
-        using (AIFrameProf.S("cand.walls")) b.Walls();
-        AIFrameProf.Phase = "cands:digore";
-        foreach (var step in b.DigOreSteps()) yield return step;
-        AIFrameProf.Phase = "cands:breakables";
-        foreach (var step in b.BreakablesSteps()) yield return step;
-        using (AIFrameProf.S("cand.roots")) b.Roots();
-        AIFrameProf.Phase = "cands:memores";
-        foreach (var step in b.RememberedOresSteps()) yield return step;
+        bool standaloneFollow = AIPlanner.BridgeDisabled && Goal.kind == GoalKind.Follow && !_inCombat && !AICombatChoices.On;
+        if (!standaloneFollow)
+        {
+            AIFrameProf.Phase = "cands:walls"; yield return 1;
+            using (AIFrameProf.S("cand.walls")) b.Walls();
+            AIFrameProf.Phase = "cands:digore";
+            foreach (var step in b.DigOreSteps()) yield return step;
+            AIFrameProf.Phase = "cands:breakables";
+            foreach (var step in b.BreakablesSteps()) yield return step;
+            using (AIFrameProf.S("cand.roots")) b.Roots();
+            AIFrameProf.Phase = "cands:memores";
+            foreach (var step in b.RememberedOresSteps()) yield return step;
+        }
         AIFrameProf.Phase = "cands:items";
         foreach (var step in b.ItemsSteps()) yield return step;
         AIFrameProf.Phase = "cands:follow";
         foreach (var step in b.FollowSteps()) yield return step;
         yield return R2Split;
-        AIFrameProf.Phase = "cands:explore";
-        foreach (var step in b.ExploreSteps()) yield return step;
+        if (!standaloneFollow)
+        {
+            AIFrameProf.Phase = "cands:explore";
+            foreach (var step in b.ExploreSteps()) yield return step;
+        }
         AIFrameProf.Phase = "cands:routes";
         foreach (var step in b.PreparePublishedRoutes()) yield return step;
         AIFrameProf.Phase = "cands:assemble";
