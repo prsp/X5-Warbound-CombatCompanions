@@ -81,6 +81,35 @@
 
 สถานะ Mine / Food / Fish และการล็อกช่องกระเป๋าถูกเก็บใน Local `PlayerPrefs` ตาม ID ของ Companion
 
+## Party Banter & X5 AI Chatter
+
+Warbound includes two local conversation features:
+
+- **Party Banter** reacts to companion/world events such as joining, hunger, nearby enemies, boss phases, low Host HP, revive, mining, fishing, foraging, Quick Stack, mounting, and Hookshot.
+- **Overhead speech bubbles** accompany banter chat lines. Bubbles are color-coded by role, auto-sized, stacked to reduce overlap, and fade after a short display.
+- **Two-companion replies** can follow a banter line after a short randomized delay.
+- **X5 AI Chatter** lets companions respond to normal Host chat using built-in Q&A or custom rules taught by the player.
+
+### Open the Teach panel
+
+1. Open **Cfg**.
+2. Select **Teach** to open the X5 AI Chatter editor.
+3. Choose **All** or a specific companion role.
+4. Enter a trigger/question and one or more replies.
+5. Separate trigger synonyms or alternative replies with |.
+6. Use the variable chips to insert {host}, {me}, {hp}, or {hunger}.
+7. Press **Save**; use **▶ Test** to preview a reply. Click a saved row to edit it, or use **Copy / Paste** to share a chatter pack.
+
+Custom rules are saved locally (maximum 200). The system substitutes variables but does not automatically translate player-authored replies.
+
+### Chat control
+
+- Use **Chat: ON/OFF** in Cfg to enable or disable both Party Banter and X5 AI Chatter.
+- Or use /ai chat on /ai chat off.
+- Normal Host chat can trigger a response when a built-in or taught rule matches. Address a companion by display name or @tank, @fighter, @mage, or @ranger to direct the response when the selected rule scope allows it.
+
+See [Party Banter & X5 AI Chatter](Party-Banter-and-X5-Chatter.md) for event coverage, matching rules, cooldowns, storage, and command details.
+
 ## Equipment & Bag
 
 - **Equipment** ใช้ดูและจัดการช่องอุปกรณ์ของ Companion
@@ -120,4 +149,3 @@
 
 - Radial Command Wheel
 - Tactical Stances
-- Multi-language localization ผ่าน `AILoc.cs`
