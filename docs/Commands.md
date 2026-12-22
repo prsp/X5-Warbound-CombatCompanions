@@ -12,6 +12,11 @@
 /ai [tank|fighter|mage|ranger|all] stack
 /ai [tank|fighter|mage|ranger|all] perk [auto|reset]
 /ai hud [on|off]
+/ai chat [on|off]
+/ai teach [tank|fighter|mage|ranger|all] <question> = <reply1> | <reply2>
+/ai unteach [role] <question>
+/ai teachlist [role]
+/ai teachclear
 ```
 
 สมาชิกใช้ Role Name หรือ Selector ID:
@@ -49,6 +54,11 @@
 | `/ai all perk auto` | Auto-Perk ให้สมาชิกที่ Online ทั้งปาร์ตี้ |
 | `/ai all perk reset` | Reset แต้ม Talent ของสมาชิกที่ Online ทั้งปาร์ตี้โดยไม่เสียเหรียญ |
 | `/ai hud [on|off]` | สลับ/กำหนดการแสดง HUD bar |
+| `/ai chat [on|off]` | เปิด/ปิดหรือลองสลับ Party Banter และ X5 AI Chatter |
+| `/ai teach [role] <question> = <reply1> \| <reply2>` | สอนกฎถาม-ตอบ; ไม่ระบุ role จะใช้กับทุกคน |
+| `/ai unteach [role] <question>` | ลบกฎตาม trigger; ระบุ role เพื่อจำกัดขอบเขต |
+| `/ai teachlist [role]` | แสดงกฎที่สอนไว้ (เลือกกรองตาม role ได้) |
+| `/ai teachclear` | ลบกฎที่สอนไว้ทั้งหมด |
 
 ### Aliases และพฤติกรรมเพิ่มเติม
 
@@ -61,6 +71,8 @@
 - คำสั่งที่ระบุ `all` จะส่งไปยังสมาชิกที่ Online สำหรับคำสั่งที่ต้องทำงานกับตัวละคร; `on/off` ใช้จัดการสมาชิกทั้งหมด
 - `/ai all stack` และ `/ai all perk` มีเส้นทางประมวลผลแบบ party-level
 - `/ai hud` เป็นการตั้งค่าระดับ HUD ของผู้เล่น ไม่ใช่คำสั่งราย Companion
+- `/ai chat` และ `/ai banter` เป็นการตั้งค่าระดับปาร์ตี้; ใช้ Host โดยไม่ระบุสมาชิก
+- X5 AI Chatter เก็บกฎสูงสุด 200 รายการใน Local PlayerPrefs; ดู [Party Banter & X5 AI Chatter](Party-Banter-and-X5-Chatter.md)
 
 ## ตัวอย่าง
 
@@ -75,12 +87,17 @@
 /ai all stack
 /ai all fight
 /ai hud off
+/ai chat off
+/ai teach all hello | hi = Hey, {host}! | Welcome back!
+/ai teach tank help me = I'm on my way, {host}!
+/ai teachlist tank
+/ai unteach tank help me
+/ai teachclear
 ```
 
 ## Planned / ไม่ใช่คำสั่งที่มีใน Dispatcher
 
 - Radial Command Wheel
 - Tactical Stances
-- คำสั่งใหม่ที่ต้องพึ่งระบบ Multi-language `AILoc.cs`
 
 คำสั่งทดสอบ/วินิจฉัยบางรายการใน Dispatcher ถูกจำกัดด้วย Test Switch และไม่ใช่คำสั่งผู้เล่นทั่วไป จึงไม่รวมไว้ในรายการคำสั่งหลัก
