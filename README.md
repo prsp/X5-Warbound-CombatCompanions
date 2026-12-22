@@ -4,6 +4,32 @@ Standalone, offline-first friendly AI companion mod for **Core Keeper 1.3.1.3**.
 
 Deploys up to **4 AI companions** — `Tank`, `Fighter`, `Mage`, and `Ranger` — in the hosted world, each with independent character data, inventory, equipment, skills, and combat behavior.
 
+## Worldwide Localization
+
+**14 built-in languages + Auto (15 modes)** are included. No separate language packs or DLC are required.
+
+| Code | Language |
+|---|---|
+| EN | English |
+| TH | Thai |
+| ZH-CN | Simplified Chinese |
+| ZH-TW | Traditional Chinese |
+| JA | Japanese |
+| KO | Korean |
+| RU | Russian |
+| DE | German |
+| FR | French |
+| IT | Italian |
+| PT-BR | Brazilian Portuguese |
+| ES | Spanish |
+| PL | Polish |
+| UK | Ukrainian |
+| Auto | Detect from the game's language, then use the operating-system language as fallback |
+
+In the **Cfg header**, Left-Click the language control to cycle through all 15 modes. Right-Click resets it to **Auto**. The selected mode is saved locally.
+
+The perk-description panel is expanded to approximately **2.4× its previous height** and supports multi-line wrapping designed for Thai and CJK text.
+
 ## Wiki
 
 | Guide | Description |
@@ -11,11 +37,15 @@ Deploys up to **4 AI companions** — `Tank`, `Fighter`, `Mage`, and `Ranger` �
 | [Quick Start & HUD](docs/Quick-Start-and-HUD.md) | Companion HUD, Skills/Talent Trees, Party Settings (Cfg), and inventory controls |
 | [Fishing Assist](docs/Fishing-Assist.md) | Host-stance Fishing Assist, Fish ON behavior, and safeguards |
 | [Chat Commands](docs/Commands.md) | Host-only chat commands, selectors, aliases, and batch targets |
-| [Compatibility & Safety](docs/Compatibility-and-Safety.md) | Workshop safety, X5MultiPet boundaries, Quick Stack filters, and release checks |
+| [Compatibility & Safety](docs/Compatibility-and-Safety.md) | Workshop safety, X5MultiPet boundaries, Quick Stack filters, localization, and release checks |
+| [Steam Workshop BBCode — EN](docs/Steam-Workshop-BBCode-EN.txt) | English Workshop description source |
+| [Steam Workshop BBCode — TH](docs/Steam-Workshop-BBCode-TH.txt) | Thai Workshop description source |
 
 ## Implemented Features
 
-- **Party · Settings (Cfg):** master Mine/Food/Fish toggles, per-companion matrix, Quick Stack All, Auto-Perk All, and party batch actions.
+- **Party · Settings (Cfg):** master Mine/Food/Fish toggles, per-companion matrix, Quick Stack All, Auto-Perk All, party batch actions, and language selection.
+- **Worldwide Localization:** 14 built-in languages plus Auto; no separate language packs or DLC required.
+- **Multi-line Perk Descriptions:** expanded description area with Thai/CJK-safe wrapping.
 - **Interactive Real Skill Talent Trees:** all 12 vanilla skill trees, 8 nodes per tree, manual allocation, free reset, role-based Auto-Perk, and per-world/per-companion persistence.
 - **Summon Tome Auto-Cast & Swap-Back:** detects summoning weapons, casts while combat conditions allow, respects the actual minion cap, and restores a tome pulled from the bag to its original slot.
 - **Smart Filtered Quick Stack & Manual Slot Lock:** one-way deposit from companion backpacks into nearby matching chests, protected-item filters, shared capacity planning, and persistent per-companion slot locks.
@@ -46,7 +76,6 @@ The following remain future work and are **not described as implemented** in the
 
 - Radial Command Wheel
 - Tactical Stances
-- Multi-language localization through `AILoc.cs`
 
 ## Workshop Safety & Build Notes
 
