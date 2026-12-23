@@ -13,6 +13,7 @@
 /ai [tank|fighter|mage|ranger|all] perk [auto|reset]
 /ai hud [on|off]
 /ai chat [on|off]
+/ai steward
 /ai teach [tank|fighter|mage|ranger|all] <question> = <reply1> | <reply2>
 /ai unteach [role] <question>
 /ai teachlist [role]
@@ -50,15 +51,27 @@
 | `/ai <member> stack` | Smart Quick Stack สำหรับ Companion ที่เลือก |
 | `/ai all stack` | เรียก Quick Stack operation สำหรับทั้งปาร์ตี้ |
 | `/ai <member> perk auto` | จัดสรรแต้ม Talent อัตโนมัติให้ Companion ที่เลือก |
-| `/ai <member> perk reset` | Reset แต้ม Talent ทั้งหมดของ Companion ที่เลือกโดยไม่เสียเหรียญ |
+| `/ai <member> perk reset` | Reset แต้ม Talent ของ Companion ที่เลือกโดยไม่เสียเหรียญ |
 | `/ai all perk auto` | Auto-Perk ให้สมาชิกที่ Online ทั้งปาร์ตี้ |
 | `/ai all perk reset` | Reset แต้ม Talent ของสมาชิกที่ Online ทั้งปาร์ตี้โดยไม่เสียเหรียญ |
 | `/ai hud [on|off]` | สลับ/กำหนดการแสดง HUD bar |
-| `/ai chat [on|off]` | เปิด/ปิดหรือลองสลับ Party Banter และ X5 AI Chatter |
+| `/ai chat [on|off]` | เปิด/ปิด Party Banter และ X5 AI Chatter |
+| `/ai steward` | เปิดหน้า Autonomous Base Steward controls |
 | `/ai teach [role] <question> = <reply1> \| <reply2>` | สอนกฎถาม-ตอบ; ไม่ระบุ role จะใช้กับทุกคน |
 | `/ai unteach [role] <question>` | ลบกฎตาม trigger; ระบุ role เพื่อจำกัดขอบเขต |
 | `/ai teachlist [role]` | แสดงกฎที่สอนไว้ (เลือกกรองตาม role ได้) |
 | `/ai teachclear` | ลบกฎที่สอนไว้ทั้งหมด |
+
+### Base Steward Controls
+
+`/ai steward` เปิดหน้าควบคุม Base Steward ใน Cfg โดยการตั้งค่ารายละเอียดอยู่ที่ **Cfg → ⌂ Base**:
+
+- ตั้ง Base Pin และยืนยันตำแหน่ง
+- เลือกรัศมีทำงาน 16 / 24 / 32 tiles
+- กำหนดงานให้ Companion ที่ต้องการ
+- เปิดหน้า Quotas เพื่อตั้ง Production Stock Caps และ Raw Material Safety Reserves
+
+การตั้งค่าตำแหน่งและรัศมีฐานถูกบันทึกแยกตาม World
 
 ### Aliases และพฤติกรรมเพิ่มเติม
 
@@ -88,6 +101,7 @@
 /ai all fight
 /ai hud off
 /ai chat off
+/ai steward
 /ai teach all hello | hi = Hey, {host}! | Welcome back!
 /ai teach tank help me = I'm on my way, {host}!
 /ai teachlist tank
