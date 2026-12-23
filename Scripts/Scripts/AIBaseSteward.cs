@@ -310,6 +310,14 @@ internal static class AIBaseSteward
         return _baseOccupiedTiles;
     }
 
+    private static bool IsExposedFarmPlot(in AITileReader.Cell cell) =>
+        cell.HasDug
+        && !cell.HasWall
+        && !cell.HasFence
+        && !cell.HasBridge
+        && !cell.HasWater
+        && (cell.Top.tileType == PugTilemap.TileType.dugUpGround || cell.Top.tileType == PugTilemap.TileType.wateredGround);
+
     private static void EnsureBaseTopologyCache(AITileReader tr, int2 basePin, int baseRadius, float now)
     {
         if (now < _nextTopologyRefreshAt && math.all(_topoCachedPin == basePin) && _topoCachedRadius == baseRadius)
@@ -330,7 +338,7 @@ internal static class AIBaseSteward
                 if (dx * dx + dy * dy > r2) continue;
                 int2 t = new int2(basePin.x + dx, basePin.y + dy);
                 tr.Read(t, out var cell);
-                if (cell.HasDug && !cell.HasWall && !cell.HasFence)
+                if (IsExposedFarmPlot(cell))
                     _cachedBaseDugTiles.Add(t);
                 if (AIFarm.IsWater(tr, t))
                     _cachedBaseWaterTiles.Add(t);
@@ -2341,6 +2349,7 @@ internal static class AIBaseSteward
         try { big = AIObjects.BigSeen(player); } catch { }
 
         var cropsByTile = new Dictionary<int2, AIFarm.Crop>();
+        var growingTiles = new HashSet<int2>();
         foreach (var ct in new[] { ComponentType.ReadOnly<GrowingCD>(), ComponentType.ReadOnly<PlantCD>() })
         {
             using (var q = em.CreateEntityQuery(ct, ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.Exclude<Disabled>()))
@@ -2354,15 +2363,22 @@ internal static class AIBaseSteward
                     if (em.HasComponent<EntityDestroyedCD>(ce) && em.IsComponentEnabled<EntityDestroyedCD>(ce)) continue;
                     if (em.HasComponent<HealthCD>(ce) && em.GetComponentData<HealthCD>(ce).health <= 0) continue;
                     int2 tile = AIBody.TileOf(cp);
-                    if (!cropsByTile.ContainsKey(tile))
+                    bool isGrowing = em.HasComponent<GrowingCD>(ce);
+                    if (isGrowing)
+                    {
+                        growingTiles.Add(tile);
                         cropsByTile[tile] = AIFarm.Read(server, ce);
+                    }
+                    else if (!cropsByTile.ContainsKey(tile))
+                    {
+                        cropsByTile[tile] = AIFarm.Read(server, ce);
+                    }
                 }
             }
         }
 
         var ripeTiles = new List<int2>();
         var dryCropTiles = new List<int2>();
-        var dryBareTiles = new List<int2>();
         var emptyPlotTiles = new List<int2>();
 
         EnsureBaseTopologyCache(tr, basePin, baseRadius, now);
@@ -2370,7 +2386,7 @@ internal static class AIBaseSteward
         {
             int2 t = _cachedBaseDugTiles[i];
             tr.Read(t, out var cell);
-            if (!cell.HasDug || cell.HasWall || cell.HasFence) continue;
+            if (!IsExposedFarmPlot(cell)) continue;
             totalPlots++;
 
             if (otherTiles.Contains(t) || st.FailedTileCooldowns.ContainsKey(t)) continue;
@@ -2383,7 +2399,7 @@ internal static class AIBaseSteward
                     if (AIFarm.FarmFailSeconds("harvest", t) <= 0f)
                         ripeTiles.Add(t);
                 }
-                else if (!watered)
+                else if (!watered && growingTiles.Contains(t))
                 {
                     if (AIFarm.FarmFailSeconds("water", t) <= 0f)
                         dryCropTiles.Add(t);
@@ -2398,8 +2414,6 @@ internal static class AIBaseSteward
 
                 if (AIFarm.FarmFailSeconds("plant", t) <= 0f)
                     emptyPlotTiles.Add(t);
-                if (!watered && AIFarm.FarmFailSeconds("water", t) <= 0f)
-                    dryBareTiles.Add(t);
             }
         }
 
@@ -2553,11 +2567,8 @@ internal static class AIBaseSteward
             }
         }
 
-        // C. Water dry tilled plots
-        var dryTargets = new List<int2>(dryCropTiles.Count + dryBareTiles.Count);
-        dryTargets.AddRange(dryCropTiles);
-        if (dryCropTiles.Count == 0 && (shortages & ShortageFlags.NoSeeds) == 0)
-            dryTargets.AddRange(dryBareTiles);
+        // C. Water dry growing crops only (never water bare empty plots or non-growing plants)
+        var dryTargets = dryCropTiles;
 
         if (dryTargets.Count > 0)
         {
