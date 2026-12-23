@@ -1708,13 +1708,14 @@ internal sealed class AIInfoPanel : MonoBehaviour
         int totalPages = Math.Max(1, (rules.Count + perPage - 1) / perPage);
         _teachListPage = Mathf.Clamp(_teachListPage, 0, totalPages - 1);
 
-        Label(new Rect(panel.x + 10, panel.y + 191, 92, 16), $"{AILoc.T("ui.teach_saved_hdr")} ({rules.Count})", new Color(.90f, .80f, .60f));
-        if (Button(new Rect(panel.x + 104, panel.y + 190, 52, 18), AILoc.T("ui.teach_copy")))
+        string savedHdr = $"{AILoc.T("ui.teach_saved_hdr")} ({rules.Count})";
+        Label(new Rect(panel.x + 10, panel.y + 191, 112, 16), AILoc.TruncateSafe(savedHdr, 24), new Color(.90f, .80f, .60f));
+        if (Button(new Rect(panel.x + 124, panel.y + 190, 48, 18), AILoc.T("ui.teach_copy")))
         {
             AIBanter.ExportToClipboard(out string cMsg);
             ShowNotice(cMsg);
         }
-        if (Button(new Rect(panel.x + 159, panel.y + 190, 46, 18), AILoc.T("ui.teach_paste")))
+        if (Button(new Rect(panel.x + 175, panel.y + 190, 42, 18), AILoc.T("ui.teach_paste")))
         {
             AIBanter.ImportFromClipboard(out string pMsg);
             ShowNotice(pMsg);

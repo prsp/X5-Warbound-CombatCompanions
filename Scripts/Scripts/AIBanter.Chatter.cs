@@ -46,21 +46,16 @@ internal static partial class AIBanter
         _chatterLoaded = true;
         try
         {
-            string json = PlayerPrefs.GetString(ChatterPrefKey, "");
-            if (string.IsNullOrEmpty(json))
+            string raw = PlayerPrefs.GetString(ChatterPrefKey, "");
+            if (string.IsNullOrEmpty(raw))
             {
                 string legacy = PlayerPrefs.GetString(LegacyChatterPrefKey, "");
-                if (!string.IsNullOrEmpty(legacy))
-                {
-                    json = legacy;
-                    PlayerPrefs.SetString(ChatterPrefKey, legacy);
-                    PlayerPrefs.Save();
-                }
+                if (!string.IsNullOrEmpty(legacy)) raw = legacy;
             }
-            if (!string.IsNullOrEmpty(json))
+            if (!string.IsNullOrEmpty(raw))
             {
-                var parsed = JsonUtility.FromJson<ChatterData>(json);
-                if (parsed != null && parsed.rules != null) _chatterData = parsed;
+                var parsed = ParseRulesFlexible(raw);
+                if (parsed.Count > 0) _chatterData.rules = parsed;
             }
         }
         catch { _chatterData = new ChatterData(); }
@@ -70,11 +65,211 @@ internal static partial class AIBanter
     {
         try
         {
-            string json = JsonUtility.ToJson(_chatterData, false);
-            PlayerPrefs.SetString(ChatterPrefKey, json);
+            string serialized = SerializeRulesCompact(_chatterData.rules);
+            PlayerPrefs.SetString(ChatterPrefKey, serialized);
             PlayerPrefs.Save();
         }
         catch { }
+    }
+
+    // Pure C# serializer (bypasses JsonUtility which fails on nested internal classes in Roslyn ModLoader).
+    private static string EscField(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        return s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\r", "").Replace("\n", "\\n");
+    }
+
+    private static string UnescField(string s)
+    {
+        if (string.IsNullOrEmpty(s) || s.IndexOf('\\') < 0) return s ?? "";
+        var sb = new System.Text.StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c == '\\' && i + 1 < s.Length)
+            {
+                char n = s[i + 1];
+                if (n == 'n') { sb.Append('\n'); i++; continue; }
+                if (n == 't') { sb.Append('\t'); i++; continue; }
+                if (n == '\\') { sb.Append('\\'); i++; continue; }
+                if (n == '"') { sb.Append('"'); i++; continue; }
+                if (n == 'r') { i++; continue; }
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static string NormalizeScope(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "all";
+        string t = s.Trim().ToLowerInvariant();
+        if (t == "all" || t == "ทุกคน") return "all";
+        if (t == "claude" || t == "tank") return "claude";
+        if (t == "gpt" || t == "fighter") return "gpt";
+        if (t == "gemini" || t == "mage") return "gemini";
+        if (t == "grok" || t == "ranger") return "grok";
+        var ag = AIAgent.Find(t);
+        return ag != null ? ag.Id : "all";
+    }
+
+    private static string SerializeRulesCompact(List<ChatterRule> rules)
+    {
+        var sb = new System.Text.StringBuilder(256);
+        sb.Append("X5CHAT2");
+        if (rules == null) return sb.ToString();
+        for (int i = 0; i < rules.Count; i++)
+        {
+            var r = rules[i];
+            if (r == null || string.IsNullOrEmpty(r.trigger) || r.responses == null || r.responses.Count == 0) continue;
+            sb.Append('\n');
+            sb.Append(NormalizeScope(r.scope)).Append('\t');
+            sb.Append(EscField(r.trigger)).Append('\t');
+            for (int j = 0; j < r.responses.Count; j++)
+            {
+                if (j > 0) sb.Append("|||");
+                sb.Append(EscField(r.responses[j]));
+            }
+        }
+        return sb.ToString();
+    }
+
+    // Parses 3 formats automatically:
+    // (a) Human-readable lines:  all :: Q1 | Q2 = A1 | A2  (or  Q = A)
+    // (b) Legacy JSON:           X5CHAT1:{"rules":[{"scope":"...","trigger":"...","responses":["..."]}]}
+    // (c) Compact PlayerPrefs:   X5CHAT2\n<scope>\t<trigger>\t<reply1>|||<reply2>
+    private static List<ChatterRule> ParseRulesFlexible(string raw)
+    {
+        var results = new List<ChatterRule>();
+        if (string.IsNullOrEmpty(raw)) return results;
+        string trimmed = raw.Trim();
+
+        // Format (c): X5CHAT2
+        if (trimmed.StartsWith("X5CHAT2", StringComparison.Ordinal))
+        {
+            string[] lines = trimmed.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string[] cols = lines[i].Split('\t');
+                if (cols.Length < 3) continue;
+                string sc = NormalizeScope(cols[0]);
+                string trig = UnescField(cols[1]).Trim();
+                string[] resps = cols[2].Split(new[] { "|||" }, StringSplitOptions.RemoveEmptyEntries);
+                var list = new List<string>(resps.Length);
+                for (int j = 0; j < resps.Length; j++)
+                {
+                    string v = UnescField(resps[j]).Trim();
+                    if (!string.IsNullOrEmpty(v)) list.Add(v);
+                }
+                if (!string.IsNullOrEmpty(trig) && list.Count > 0)
+                    results.Add(new ChatterRule { scope = sc, trigger = trig, responses = list });
+            }
+            return results;
+        }
+
+        // Format (b): Legacy JSON (X5CHAT1:{...} or raw {...})
+        if (trimmed.StartsWith("X5CHAT1:", StringComparison.Ordinal)) trimmed = trimmed.Substring(8).Trim();
+        if (trimmed.StartsWith("{"))
+        {
+            string flat = trimmed.Replace("\r", "").Replace("\n", "");
+            int pos = 0;
+            while (pos < flat.Length)
+            {
+                int objStart = flat.IndexOf("{\"scope\"", pos, StringComparison.Ordinal);
+                if (objStart < 0) objStart = flat.IndexOf("\"trigger\"", pos, StringComparison.Ordinal);
+                if (objStart < 0) break;
+                int objEnd = flat.IndexOf('}', objStart);
+                if (objEnd < 0) break;
+                string chunk = flat.Substring(objStart, objEnd - objStart + 1);
+                pos = objEnd + 1;
+
+                string sc = NormalizeScope(ExtractJsonString(chunk, "scope"));
+                string trig = ExtractJsonString(chunk, "trigger");
+                var resps = ExtractJsonStringArray(chunk, "responses");
+                if (!string.IsNullOrEmpty(trig) && resps.Count > 0)
+                    results.Add(new ChatterRule { scope = sc, trigger = trig, responses = resps });
+            }
+            return results;
+        }
+
+        // Format (a): Human-readable lines
+        string[] textLines = trimmed.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < textLines.Length; i++)
+        {
+            string line = textLines[i].Trim();
+            if (line.Length == 0 || line.StartsWith("#")) continue;
+            int eq = line.IndexOf('=');
+            if (eq <= 0 || eq >= line.Length - 1) continue;
+            string left = line.Substring(0, eq).Trim();
+            string right = line.Substring(eq + 1).Trim();
+            string sc = "all";
+            int sep = left.IndexOf("::", StringComparison.Ordinal);
+            if (sep > 0)
+            {
+                sc = NormalizeScope(left.Substring(0, sep));
+                left = left.Substring(sep + 2).Trim();
+            }
+            if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right)) continue;
+            string[] parts = right.Split('|');
+            var resps = new List<string>(parts.Length);
+            for (int j = 0; j < parts.Length; j++)
+            {
+                string v = parts[j].Trim();
+                if (!string.IsNullOrEmpty(v)) resps.Add(v);
+            }
+            if (resps.Count > 0)
+                results.Add(new ChatterRule { scope = sc, trigger = left, responses = resps });
+        }
+        return results;
+    }
+
+    private static string ExtractJsonString(string obj, string key)
+    {
+        int k = obj.IndexOf("\"" + key + "\"", StringComparison.Ordinal);
+        if (k < 0) return "";
+        int colon = obj.IndexOf(':', k + key.Length + 2);
+        if (colon < 0) return "";
+        int q1 = obj.IndexOf('"', colon + 1);
+        if (q1 < 0) return "";
+        var sb = new System.Text.StringBuilder();
+        for (int i = q1 + 1; i < obj.Length; i++)
+        {
+            char c = obj[i];
+            if (c == '\\' && i + 1 < obj.Length) { sb.Append(c).Append(obj[i + 1]); i++; continue; }
+            if (c == '"') break;
+            sb.Append(c);
+        }
+        return UnescField(sb.ToString());
+    }
+
+    private static List<string> ExtractJsonStringArray(string obj, string key)
+    {
+        var list = new List<string>();
+        int k = obj.IndexOf("\"" + key + "\"", StringComparison.Ordinal);
+        if (k < 0) return list;
+        int br1 = obj.IndexOf('[', k);
+        if (br1 < 0) return list;
+        int br2 = obj.IndexOf(']', br1 + 1);
+        if (br2 < 0) return list;
+        int i = br1 + 1;
+        while (i < br2)
+        {
+            int q1 = obj.IndexOf('"', i);
+            if (q1 < 0 || q1 >= br2) break;
+            var sb = new System.Text.StringBuilder();
+            int j = q1 + 1;
+            for (; j < br2; j++)
+            {
+                char c = obj[j];
+                if (c == '\\' && j + 1 < br2) { sb.Append(c).Append(obj[j + 1]); j++; continue; }
+                if (c == '"') break;
+                sb.Append(c);
+            }
+            string v = UnescField(sb.ToString()).Trim();
+            if (!string.IsNullOrEmpty(v)) list.Add(v);
+            i = j + 1;
+        }
+        return list;
     }
 
     internal static int GetRuleCount()
@@ -241,8 +436,15 @@ internal static partial class AIBanter
         EnsureChatterLoaded();
         try
         {
-            string json = JsonUtility.ToJson(_chatterData, false);
-            GUIUtility.systemCopyBuffer = "X5CHAT1:" + json;
+            var sb = new System.Text.StringBuilder(256);
+            sb.AppendLine("# X5 AI Chatter Pack");
+            for (int i = 0; i < _chatterData.rules.Count; i++)
+            {
+                var r = _chatterData.rules[i];
+                if (r == null || string.IsNullOrEmpty(r.trigger) || r.responses == null || r.responses.Count == 0) continue;
+                sb.Append(NormalizeScope(r.scope)).Append(" :: ").Append(r.trigger).Append(" = ").AppendLine(string.Join(" | ", r.responses));
+            }
+            GUIUtility.systemCopyBuffer = sb.ToString();
             msg = $"Copied {_chatterData.rules.Count} rule(s) to clipboard!";
             return true;
         }
@@ -255,24 +457,17 @@ internal static partial class AIBanter
         try
         {
             string raw = GUIUtility.systemCopyBuffer ?? "";
-            raw = raw.Trim();
-            if (raw.StartsWith("X5CHAT1:", StringComparison.Ordinal)) raw = raw.Substring(8).Trim();
-            if (string.IsNullOrEmpty(raw) || !raw.StartsWith("{"))
-            {
-                msg = "Clipboard has no X5 AI Chatter pack.";
-                return false;
-            }
-            var parsed = JsonUtility.FromJson<ChatterData>(raw);
-            if (parsed == null || parsed.rules == null || parsed.rules.Count == 0)
+            var parsed = ParseRulesFlexible(raw);
+            if (parsed.Count == 0)
             {
                 msg = "No valid rules found in clipboard.";
                 return false;
             }
 
             int added = 0;
-            for (int i = 0; i < parsed.rules.Count && _chatterData.rules.Count < MaxChatterRules; i++)
+            for (int i = 0; i < parsed.Count && _chatterData.rules.Count < MaxChatterRules; i++)
             {
-                var nr = parsed.rules[i];
+                var nr = parsed[i];
                 if (nr == null || string.IsNullOrEmpty(nr.trigger) || nr.responses == null || nr.responses.Count == 0) continue;
                 bool exists = false;
                 for (int j = 0; j < _chatterData.rules.Count; j++)
