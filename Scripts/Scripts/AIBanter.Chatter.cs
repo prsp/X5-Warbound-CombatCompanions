@@ -1,6 +1,6 @@
-// AIBanter.Chatter — X5 AI Chatter: Local Teachable Q&A for CombatCompanions.
+// AIBanter.Chatter — X5 AI Chatter: Local Teachable Q&A + European Banter Packs for CombatCompanions.
 // Workshop-safe 100%: 0 external API, 0 System.IO, 0 System.Reflection, 0 Harmony runtime calls.
-// Persists taught rules via UnityEngine.PlayerPrefs (JsonUtility, max 200 rules).
+// Persists taught rules via UnityEngine.PlayerPrefs (max 200 rules).
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
@@ -732,7 +732,7 @@ internal static partial class AIBanter
         else
         {
             responder = addressed ?? online[UnityEngine.Random.Range(0, online.Count)];
-            replyText = MatchBuiltInQa(msgLow, responder.Index, AILoc.ResolveActiveLang());
+            replyText = MatchBuiltInQa(msgLow, responder, AILoc.ResolveActiveLang());
         }
 
         if (string.IsNullOrEmpty(replyText) || responder == null) return;
@@ -750,74 +750,94 @@ internal static partial class AIBanter
     }
 
 
-    private static string MatchBuiltInQa(string m, int roleIdx, AILoc.LangMode lang)
+    private static string MatchBuiltInQa(string m, AIAgent responder, AILoc.LangMode lang)
     {
-        int r = Mathf.Clamp(roleIdx, 0, 3);
+        int r = Mathf.Clamp(responder != null ? responder.Index : 0, 0, 3);
         bool th = lang == AILoc.LangMode.Thai;
+        bool isSteward = responder != null && AICombatCommander.IsBaseSteward(responder);
 
-        if (HasAny(m, "สวัสดี", "หวัดดี", "ดีครับ", "ดีจ้า", "hello", "hi ", "hey", "yo",
+        if (HasAny(m, "สวัสดี", "หวัดดี", "ดีครับ", "ดีจ้า", "ดีคับ", "ว่าไง", "ทักทาย", "ฮัลโหล", "hello", "hi ", "hey", "yo",
             "こんにちは", "おはよう", "こんばんは", "안녕", "你好", "嗨",
             "привет", "привіт", "hallo", "bonjour", "salut", "ciao", "olá", "ola", "hola", "cześć", "czesc"))
         {
             var p = GetPack(lang);
-            if (p != null && p.Greet != null && p.Greet[r].Length > 0)
-                return p.Greet[r][UnityEngine.Random.Range(0, p.Greet[r].Length)];
+            if (p != null)
+            {
+                var arr = isSteward ? (p.StewardGuard ?? PackEn.StewardGuard)[r] : p.Greet[r];
+                if (arr != null && arr.Length > 0)
+                    return arr[UnityEngine.Random.Range(0, arr.Length)];
+            }
         }
-        if (HasAny(m, "ไปไหนดี", "where", "どこ", "어디", "去哪", "куда", "wohin", "où", "dove", "onde", "dónde", "gdzie", "куди"))
-            return th ? new[] { "ไปลุยดันเจี้ยนแรงก์ S กันไหมครับ {host}?", "ไปล่าบอสจอมมารกันเลยดีกว่า!", "ไปสำรวจโบราณสถานต่างโลกกันไหมครับ", "ไปหาบ่อตกปลาชิลล์ๆ สโลว์ไลฟ์กัน!" }[r]
+        if (HasAny(m, "ทำอาหาร", "ทำกับข้าว", "มีไรกิน", "มีอะไรกิน", "ต้มซุป", "หิวจัง", "ขอข้าวกิน", "ทำไรกิน", "กับข้าว", "cook", "kitchen", "meal",
+            "料理", "요리", "做饭", "烹饪", "烹飪", "готов", "kochen", "cuisin", "cucin", "cozinha", "cocina", "gotow"))
+            return th ? new[] { "กำลังเฝ้าหม้อต้มให้ครับ {host}! เดี๋ยวเก็บลงหีบไว้รอ", "เมนูบัฟจัดเต็มเพื่อ {host} กำลังเดือดปุดๆ เลย!", "ข้าคัดวัตถุดิบตามสูตรเวทโภชนาการ ลงหม้อต้มเรียบร้อย", "เชฟสโลว์ไลฟ์พร้อมเสิร์ฟ! แวะหยิบจากหีบเสบียงนะ {host}" }[r]
+                      : new[] { "Watching the cooking pot for you, {host}! Extras go straight into the food chest!", "Simmering a power-buff feast for {host}!", "Optimal ingredient pairs are cooking right now.", "Slow-life chef on duty! Fresh buff dishes will be waiting in your chest, {host}!" }[r];
+        if (HasAny(m, "เฝ้าบ้าน", "เฝ้าฐาน", "ดูแลฐาน", "ปลูกผัก", "รดน้ำ", "ดูฐาน", "ทำฟาร์ม", "ตัดไม้", "ฐานเป็นไง", "steward", "farm", "garden", "畑", "농사", "种地", "種地"))
+            return th ? new[] { "ฐานปลอดภัย 100% ครับ {host}! แปลงผัก เตาหลอม ดูแลครบ", "วางใจเลย {host}! รดน้ำ หลอมแร่ ผมจัดการให้เกลี้ยง!", "ระบบจัดการฐานสมดุล 100% ข้าไม่ขุดพื้นบ้านแน่นอน", "ดูแลสวนกับคลังให้ชิลล์ๆ เลย {host} ลุยให้สนุกนะ!" }[r]
+                      : new[] { "Guild base is 100% secure, {host}! Crops, kilns, pots, and chests are all tended!", "Leave the homestead to me, {host}—farming and smelting at full speed!", "Base logistics running smoothly with zero floor damage.", "Tending the garden and kitchen happily—enjoy your dungeon run, {host}!" }[r];
+        if (HasAny(m, "ไปไหนดี", "ลุยไหนดี", "ไปไหนต่อ", "เอาไงต่อ", "where", "どこ", "어디", "去哪", "куда", "wohin", "où", "dove", "onde", "dónde", "gdzie", "куди"))
+            return th ? new[] { "ไปลุยดันเจี้ยนแรงก์ S กันไหมครับ {host}?", "ไปล่าบอสจอมมารกันเลยดีกว่า เลือดร้อนแล้ว!", "ไปสำรวจโบราณสถานต่างโลกกันไหม ข้าอยากวิจัย", "ไปหาบ่อตกปลาชิลล์ๆ แบบสโลว์ไลฟ์กันเถอะ!" }[r]
                       : new[] { "How about an S-Rank dungeon run, {host}?", "Let's go hunt a Demon-Lord-class boss!", "Uncharted ancient ruins sound promising.", "Maybe somewhere with rare SSR fishing!" }[r];
-        if (HasAny(m, "ตกปลา", "fish", "釣り", "낚시", "钓鱼", "釣魚", "рыбал", "рибал", "angeln", "pêche", "pesca", "ryby"))
-            return th ? new[] { "เอาเลยครับ {host}! เดี๋ยวผมตั้งโล่คุ้มกันริมน้ำให้", "ตกปลาก็ดีนะ พักรบเติมพลัง!", "เดี๋ยวใช้เนตรเวทส่องหาจุดปลาชุมครับ", "เย้! ตกปลาสโลว์ไลฟ์คือของโปรดผมเลย!" }[r]
+        if (HasAny(m, "ตกปลา", "ไปตกปลา", "หาปลา", "fish", "釣り", "낚시", "钓鱼", "釣魚", "рыбал", "рибал", "angeln", "pêche", "pesca", "ryby"))
+            return th ? new[] { "เอาเลยครับ {host}! เดี๋ยวผมตั้งโล่คุ้มกันริมน้ำให้", "ตกปลาก็ดีนะ พักรบเติมพลังไว้ลุยต่อ!", "เดี๋ยวข้าใช้เนตรเวท ส่องหาจุดปลาชุมให้เอง", "เย้! ตกปลาสโลว์ไลฟ์คือของโปรดผมเลยครับ!" }[r]
                       : new[] { "Sure thing, {host}! I'll guard the shore with my shield!", "Fishing break sounds fun!", "Ready to scan the waters!", "Slow-life fishing is my favorite pastime!" }[r];
-        if (HasAny(m, "ทำอะไรอยู่", "what are you doing", "ทำไรอยู่"))
-            return th ? new[] { "คอยตั้งโล่ศักดิ์สิทธิ์คุ้มกัน {host} อยู่ครับ!", "วอร์มแขนรอมอนสเตอร์มาให้ฟาร์ม EXP อยู่เลย!", "กำลังตรวจหลอดมานาและคัมภีร์เวทครับ", "เปิดสกิลประเมินสอดแนมรอบๆ ให้ {host} อยู่!" }[r]
+        if (HasAny(m, "ทำอะไรอยู่", "what are you doing", "ทำไรอยู่", "ทำไรกัน", "อยู่ไหน", "ยุ่งไหม"))
+        {
+            if (isSteward)
+            {
+                string taskNow = AIBaseSteward.GetCompanionStatusShort(responder);
+                return th ? $"ประจำการเฝ้าฐาน ({taskNow}) รอท่าน {{host}} อยู่ครับ!"
+                          : $"On Base Steward duty ({taskNow}) for Hero {{host}}!";
+            }
+            return th ? new[] { "คอยตั้งโล่ศักดิ์สิทธิ์คุ้มกัน {host} อยู่ครับ!", "วอร์มแขนรอมอนมาให้ฟาร์ม EXP อยู่เลย!", "ข้ากำลังตรวจหลอดมานา กับคัมภีร์เวทอยู่", "เปิดสกิลประเมินสอดแนมรอบๆ ให้ {host} อยู่ครับ!" }[r]
                       : new[] { "Guarding Hero {host} with my shield!", "Warming up my blade for the next EXP fight!", "Checking my mana reserves and grimoire.", "Scouting the shadows with Appraisal for {host}!" }[r];
-        if (HasAny(m, "หิวไหม", "hungry", "กินข้าว", "お腹", "배고", "饿", "голод", "hunger", "faim", "fame", "fome", "hambre", "głod"))
+        }
+        if (HasAny(m, "หิวไหม", "หิวยัง", "อิ่มไหม", "กินไรยัง", "hungry", "กินข้าว", "お腹", "배고", "饿", "голод", "hunger", "faim", "fame", "fome", "hambre", "głod"))
             return th ? "เกจความหิวตอนนี้ {hunger} ครับ {host}!" : "Hunger gauge is at {hunger}, {host}!";
-        if (HasAny(m, "เลือด", "hp", "เจ็บไหม", "เหนื่อยไหม", "체력", "血量"))
+        if (HasAny(m, "เลือด", "hp", "เจ็บไหม", "เหนื่อยไหม", "ไหวไหม", "โอเคไหม", "체력", "血量"))
             return th ? "พลังชีวิต {hp} ครับ {host} ยังลุยได้อีกยาว!" : "HP is {hp}, {host}! Still going strong!";
-        if (HasAny(m, "พร้อมไหม", "ready", "準備", "준비", "准备", "готов", "bereit", "prêt", "pronto", "listo", "gotow"))
-            return th ? new[] { "สกิลยั่วยุพร้อมชนเต็มร้อยครับ {host}!", "พร้อมปล่อยท่าไม้ตายนานแล้ว ลุยเลย!", "วงเวทและมานาพร้อมเสมอครับ!", "สกิลประเมินพร้อม ธนูพร้อมแล้ว!" }[r]
+        if (HasAny(m, "พร้อมไหม", "พร้อมยัง", "ลุยได้ยัง", "พร้อมป่ะ", "ready", "準備", "준비", "准备", "готов", "bereit", "prêt", "pronto", "listo", "gotow"))
+            return th ? new[] { "สกิลยั่วยุพร้อมชนเต็มร้อยครับ {host}!", "พร้อมปล่อยท่าไม้ตายนานแล้ว ลุยเลย!", "วงเวทและมานาของข้า พร้อมเสมอ!", "สกิลประเมินพร้อม ธนูพร้อมแล้วครับ!" }[r]
                       : new[] { "Shield and Taunt ready, {host}!", "Born ready! Ultimate skill charged!", "Spell circles prepared!", "Appraisal and arrows ready!" }[r];
-        if (HasAny(m, "เก่งมาก", "สุดยอด", "ขอบคุณ", "gg", "nice", "good job", "thanks", "thank you",
+        if (HasAny(m, "เก่งมาก", "สุดยอด", "ขอบคุณ", "ขอบใจ", "เยี่ยมมาก", "เจ๋งมาก", "เก่งจัง", "gg", "nice", "good job", "thanks", "thank you",
             "ありがとう", "고마워", "감사", "谢谢", "謝謝", "спасибо", "дякую", "danke", "merci", "grazie", "obrigado", "gracias", "dzięki"))
-            return th ? new[] { "ขอบคุณครับ {host}! ยินดีปกป้องเสมอ!", "ฮ่าๆ เรื่องจิ๊บๆ ของสายโชเน็น!", "เป็นเกียรติครับ {host}!", "ลุยต่างโลกกับปาร์ตี้นี้สนุกมากครับ!" }[r]
+            return th ? new[] { "ขอบคุณครับ {host}! ยินดีปกป้องเสมอ!", "ฮ่าๆ เรื่องจิ๊บๆ ของสายโชเน็นน่า!", "หึหึ ผลลัพธ์เป็นไปตามสมการของข้าอยู่แล้ว", "ลุยต่างโลกกับปาร์ตี้นี้สนุกสุดๆ เลยครับ!" }[r]
                       : new[] { "Thanks, {host}! Always honored to protect you!", "Haha, piece of cake!", "Glad to assist, {host}!", "Best isekai party ever!" }[r];
-        if (HasAny(m, "555", "ฮ่าๆ", "lol", "haha", "lmao", "www", "ㅋㅋ", "哈哈"))
-            return th ? new[] { "ฮ่าๆ ปาร์ตี้เรามีความสุขกันใหญ่แล้ว!", "555 คึกคักสมเป็นแก๊งต่างโลก!", "อารมณ์ดีแบบนี้ลุยดันเจี้ยนได้ยาวๆ!", "ขำตามเลยครับ {host}!" }[r]
+        if (HasAny(m, "555", "ฮ่าๆ", "ขำ", "ตลก", "ก๊าก", "lol", "haha", "lmao", "www", "ㅋㅋ", "哈哈"))
+            return th ? new[] { "ฮ่าๆ ปาร์ตี้เรามีความสุขกันใหญ่เลยนะครับ!", "555 คึกคักสมเป็นแก๊งต่างโลก!", "อารมณ์ดีแบบนี้ก็ดีแล้ว ข้าอนุญาตให้ขำได้", "ขำตามเลยครับ {host} ฮ่าๆ!" }[r]
                       : new[] { "Haha, good times!", "Glad you're having fun, {host}!", "Party morale is maxed today!", "Hehe, classic!" }[r];
-        if (HasAny(m, "สู้ๆ", "ลุยเลย", "let's go", "fighting", "いくぞ", "가자", "冲", "вперед", "los geht", "allons", "andiamo", "bora", "vamos"))
-            return th ? new[] { "สู้เต็มที่ครับ {host}! โล่พร้อม!", "ลุยเลย ไม่มีถอยเพื่อ EXP!", "พร้อมร่ายเวทเต็มกำลังครับ!", "จัดเต็มไปล่าของ SSR กันเลย!" }[r]
+        if (HasAny(m, "สู้ๆ", "ลุยเลย", "ไปกันเถอะ", "ลุยกัน", "จัดไป", "เปิดเลย", "let's go", "fighting", "いくぞ", "가자", "冲", "вперед", "los geht", "allons", "andiamo", "bora", "vamos"))
+            return th ? new[] { "สู้เต็มที่ครับ {host}! โล่พร้อมแล้ว!", "ลุยเลย ไม่มีถอยเพื่อ EXP ของพวกเรา!", "วงเวทพร้อมปลดปล่อย เต็มกำลังแล้ว!", "จัดเต็มไปล่าของแรร์ SSR กันเลยครับ!" }[r]
                       : new[] { "Right with you, {host}! Shield up!", "Charge! No holding back!", "Full mana power ready!", "Let's crush this quest!" }[r];
-        if (HasAny(m, "กลับบ้าน", "กลับฐาน", "go home", "base"))
-            return th ? new[] { "กลับฐานกิลด์ไปเก็บของพักเหนื่อยกันครับ!", "กลับไปเติมเสบียงแล้วค่อยลงดันต่อ!", "ดีเลยครับ จะได้จัดระเบียบคัมภีร์ด้วย", "แวะฐานแป๊บเดียวแล้วออกล่าต่อนะ!" }[r]
+        if (HasAny(m, "กลับบ้าน", "กลับฐาน", "กลับกัน", "วาร์ปกลับ", "พักฐาน", "go home", "base"))
+            return th ? new[] { "กลับฐานกิลด์ ไปเก็บของพักเหนื่อยกันครับ!", "กลับไปเติมเสบียง แล้วค่อยลงดันต่อ!", "ดีเลย ข้าจะได้จัดระเบียบคัมภีร์เวทด้วย", "แวะฐานแป๊บเดียว แล้วออกล่าต่อนะครับ!" }[r]
                       : new[] { "Heading back to Guild base sounds great!", "Good idea—time to restock rations!", "Let's sort our loot at base.", "Back home for a quick campfire breather!" }[r];
-        if (HasAny(m, "รวยไหม", "ได้แร่ไหม", "ขุดแร่", "ore", "loot", "ssr"))
-            return th ? new[] { "แร่แน่นเป้พร้อมตีเกราะศักดิ์สิทธิ์แล้วครับ!", "ของดรอปเรต SSR เพียบเลยรอบนี้!", "วิเคราะห์แล้วผลตอบแทนคุ้มค่ามากครับ", "ฟาร์มไปเรื่อยๆ เดี๋ยวก็รวยทั้งกิลด์!" }[r]
-                      : new[] { "Pockets are packed with shiny ore!", "Tons of SSR-grade loot today!", "A very profitable expedition!", "Loot for days!" }[r];
-        if (HasAny(m, "เท่ไหม", "สวยไหม", "หล่อไหม", "cool", "nice outfit"))
-            return th ? new[] { "ชุดนี้ดูทรงพลังสมเป็นท่านผู้กล้า {host}!", "เท่สุดในต่างโลกแล้วครับ!", "รสนิยมยอดเยี่ยมมากครับ!", "หล่อเท่ระดับตัวเอกอนิเมะสุดๆ!" }[r]
+        if (HasAny(m, "รวยไหม", "ได้แร่ไหม", "ขุดแร่", "หลอมแร่", "ได้ไรบ้าง", "ได้ของดีไหม", "เกลือไหม", "ore", "smelt", "loot", "ssr"))
+            return th ? new[] { "แร่แน่นคลัง พร้อมตีเกราะศักดิ์สิทธิ์แล้วครับ!", "ของดรอปเรต SSR เพียบเลยรอบนี้ สะใจ!", "ข้าวิเคราะห์แล้ว ผลตอบแทนรอบนี้คุ้มค่านัก", "ฟาร์มชิลล์ๆ ไปเรื่อย เดี๋ยวก็รวยทั้งกิลด์!" }[r]
+                      : new[] { "Pockets and furnaces are packed with shiny ore!", "Tons of SSR-grade loot today!", "A very profitable expedition!", "Loot for days!" }[r];
+        if (HasAny(m, "เท่ไหม", "สวยไหม", "หล่อไหม", "น่ารักไหม", "ชุดสวย", "ดูดีไหม", "cool", "nice outfit"))
+            return th ? new[] { "ชุดนี้ทรงพลังสมเป็นท่านผู้กล้า {host} ครับ!", "เท่สุดในต่างโลกแล้วครับ ไม่มีใครสู้ได้!", "รสนิยมยอดเยี่ยม คู่ควรแก่สายตาปราชญ์นัก", "หล่อเท่ระดับตัวเอกอนิเมะเลยครับ {host}!" }[r]
                       : new[] { "Looking heroic, {host}!", "Coolest isekai squad underground!", "Impeccable sage-approved style!", "10/10 protagonist fashion!" }[r];
-        if (HasAny(m, "ตีบอสไหม", "กลัวบอสไหม", "boss", "ボス", "보스", "босс", "бос", "jefe", "chefe"))
-            return th ? new[] { "ไม่กลัวครับ โล่ศักดิ์สิทธิ์ผมจะยืนรับหน้าให้เอง!", "พร้อมบวกบอสจอมมารทุกตัวเลยครับ!", "เตรียมสมการเวทหลบท่าไว้แล้วครับ", "ตัวใหญ่แค่ไหนเดี๋ยวผมยิงช่วยล่าของ SSR!" }[r]
+        if (HasAny(m, "ตีบอสไหม", "กลัวบอสไหม", "ล่าบอส", "เจอบอส", "บอสโหดไหม", "boss", "ボス", "보스", "босс", "бос", "jefe", "chefe"))
+            return th ? new[] { "ไม่กลัวครับ โล่ผมจะยืนรับหน้าให้ {host} เอง!", "พร้อมบวกบอสจอมมารทุกตัวเลย จัดมา!", "ข้าเตรียมสมการเวท หลบท่าบอสไว้หมดแล้ว", "ตัวใหญ่แค่ไหนเดี๋ยวผมช่วยสอยล่าของ SSR!" }[r]
                       : new[] { "Bring it on—my Holy Shield is ready!", "Let's take down a raid boss!", "Arcane strategy prepared!", "Always down for an SSR boss hunt!" }[r];
-        if (HasAny(m, "ง่วง", "พักก่อน", "ฝันดี", "sleepy", "good night", "おやすみ", "잘 자", "晚安"))
-            return th ? new[] { "พักผ่อนให้เต็มที่นะครับ {host} เดี๋ยวผมเฝ้ายามให้!", "ฝันดีครับ พรุ่งนี้ค่อยฟาร์ม EXP ต่อ!", "พักฟื้นมานาให้เต็มที่นะครับ!", "พักสายตาสักหน่อยนะครับ {host}!" }[r]
+        if (HasAny(m, "ง่วง", "พักก่อน", "ฝันดี", "ไปนอน", "นอนก่อน", "บาย", "sleepy", "good night", "おやすみ", "잘 자", "晚安"))
+            return th ? new[] { "พักผ่อนให้เต็มที่นะครับ {host} เดี๋ยวผมเฝ้ายามให้!", "ฝันดีครับ พรุ่งนี้ค่อยมาฟาร์ม EXP ต่อ!", "ไปพักฟื้นมานาให้เต็มที่เถอะ ข้าจะเฝ้าคัมภีร์ให้", "พักสายตาสักหน่อยนะครับ {host} ฝันดี!" }[r]
                       : new[] { "Rest well, {host}! I'll stand watch!", "Good night! See you next expedition!", "Recover your mana and rest up!", "Sweet dreams, {host}!" }[r];
-        if (HasAny(m, "ช่วยด้วย", "คุ้มกันหน่อย", "help", "protect me", "助けて", "도와", "救命", "помоги", "hilfe", "aide", "aiuto", "ajuda", "ayuda", "pomocy", "допомож"))
-            return th ? new[] { "มาแล้วครับ! เปิดสกิลยั่วยุ หลบหลังโล่ผมเลย!", "กำลังพุ่งชาร์จไปช่วยครับ {host}!", "กางวงเวทป้องกันให้ทันทีครับ!", "ยิงธนูคุ้มกันให้แล้ว วิ่งเลย!" }[r]
+        if (HasAny(m, "ช่วยด้วย", "คุ้มกันหน่อย", "ช่วยที", "จะตายแล้ว", "ดึงมอนที", "แทงค์ที", "help", "protect me", "助けて", "도와", "救命", "помоги", "hilfe", "aide", "aiuto", "ajuda", "ayuda", "pomocy", "допомож"))
+            return th ? new[] { "มาแล้วครับ! เปิดยั่วยุ หลบหลังโล่ผมเลย!", "กำลังพุ่งชาร์จไปช่วยแล้วครับ {host}!", "ข้ากางวงเวทป้องกันให้ทันที ถอยมา!", "ยิงธนูคุ้มกันให้แล้ว วิ่งเลยครับ {host}!" }[r]
                       : new[] { "On my way! Taunt ready—get behind my shield!", "Charging in to help right now!", "Covering you with arcane fire, {host}!", "Arrows covering you—run!" }[r];
-        if (HasAny(m, "ชื่ออะไร", "ใครเก่งสุด", "who are you"))
-            return th ? new[] { "ผม {me} อัศวินโล่คู่ใจท่านผู้กล้า {host} ครับ!", "ผม {me} นักดาบโชเน็นประจำปาร์ตี้!", "ผม {me} จอมเวทปราชญ์ผู้ถือครองเนตรเวทครับ", "ผม {me} นักธนูสโลว์ไลฟ์ประจำทีมครับ!" }[r]
+        if (HasAny(m, "ชื่ออะไร", "ใครเก่งสุด", "นายคือใคร", "แนะนำตัว", "ชื่อไร", "who are you"))
+            return th ? new[] { "ผม {me} อัศวินโล่คู่ใจท่าน {host} ครับ!", "ผม {me} นักดาบโชเน็นประจำปาร์ตี้!", "ข้าคือ {me} ปราชญ์ผู้ถือครองเนตรเวท", "ผม {me} นักธนูสโลว์ไลฟ์ประจำทีมครับ!" }[r]
                       : new[] { "I'm {me}, your trusty Shield Knight!", "I'm {me}, shonen front-line striker!", "I'm {me}, party archmage!", "I'm {me}, slow-life scout and angler!" }[r];
-        if (HasAny(m, "มืดจัง", "หนาวไหม", "dark"))
-            return th ? new[] { "ปักคบเพลิงเพิ่มสักหน่อยจะปลอดภัยขึ้นครับ", "มืดแค่ไหนไฟโชเน็นผมก็สว่างพอ!", "แสงไฟคือเวทประหยัดมานาที่ดีที่สุดครับ", "สายตาสกิลประเมินผมยังมองชัดอยู่ครับ {host}!" }[r]
+        if (HasAny(m, "มืดจัง", "หนาวไหม", "มองไม่เห็น", "ปักไฟ", "คบเพลิง", "dark"))
+            return th ? new[] { "ปักคบเพลิงเพิ่มหน่อย จะปลอดภัยขึ้นครับ", "มืดแค่ไหน ไฟโชเน็นผมก็สว่างพอ!", "คบเพลิงคือเวทแสง ที่ประหยัดมานาที่สุดแล้ว", "สายตาสกิลประเมินผมยังมองชัดอยู่ครับ {host}!" }[r]
                       : new[] { "A few torches will keep ambushes away.", "Darkness can't dim my fighting spirit!", "Torches save mana and reveal traps.", "My Appraisal eyes see fine in the dark!" }[r];
-        if (HasAny(m, "ขี่สัตว์", "ขี่ม้า", "mount"))
-            return th ? new[] { "กองอัศวินสัตว์ขี่พร้อมเคลื่อนพลแล้วครับ!", "ขี่สัตว์วิ่งมันส์มาก!", "ประหยัดแรงเดินและมานาไปได้เยอะเลยครับ", "ไวกว่าเดินตั้งเยอะ สโลว์ไลฟ์สุดๆ!" }[r]
+        if (HasAny(m, "ขี่สัตว์", "ขี่ม้า", "ขี่เป็ด", "สัตว์ขี่", "mount"))
+            return th ? new[] { "กองอัศวินสัตว์ขี่ พร้อมเคลื่อนพลแล้วครับ!", "ขี่สัตว์พุ่งลุย มันส์กว่าเดินเยอะ!", "ประหยัดแรงเดิน และมานาไปได้มากโขเลย", "ไวกว่าเดินตั้งเยอะ สโลว์ไลฟ์สุดๆ ครับ!" }[r]
                       : new[] { "Isekai cavalry ready to ride!", "Riding is way more fun!", "Saves a lot of stamina!", "Zooming across the caverns!" }[r];
-        if (HasAny(m, "คิดถึง", "รักนะ", "ดีใจที่มีพวกนาย", "love you guys"))
-            return th ? new[] { "พวกเราก็ดีใจที่ถูกอัญเชิญมาลุยกับ {host} ครับ!", "ปาร์ตี้ต่างโลกนี้อบอุ่นที่สุดเลย!", "จะอยู่เคียงข้างท่านผู้กล้า {host} เสมอครับ!", "ผจญภัยไปด้วยกันนานๆ เลยนะครับ!" }[r]
+        if (HasAny(m, "คิดถึง", "รักนะ", "ดีใจที่มีพวกนาย", "รักพวกนาย", "น่ารัก", "love you guys"))
+            return th ? new[] { "พวกเราก็ดีใจที่ได้ลุยกับท่าน {host} ครับ!", "ปาร์ตี้ต่างโลกนี้ อบอุ่นที่สุดเลย!", "ข้าจะอยู่เคียงข้างท่าน {host} เสมอ อย่าลืมล่ะ", "ผจญภัยไปด้วยกันนานๆ เลยนะครับ {host}!" }[r]
                       : new[] { "Best isekai party ever, {host}!", "Always proud to fight beside you!", "Honored to journey with you, {host}!", "Right back at you, {host}!" }[r];
         return null;
     }
@@ -846,26 +866,44 @@ internal static partial class AIBanter
         }
     }
 
-    // ---- Russian (Русский) — Isekai Anime Adventure Theme ----
+    // ---- Russian (Русский) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackRu = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Призыв завершён! Святой щит готов защищать Героя {host}!", "Рыцарь щита на посту! Какие сегодня задания ранга S в Гильдии, {host}?",
                 "Защитные баффы на максимуме! Держитесь за моим щитом, отряд!"
-        },
+            },
             new[] {
                 "Боевой дух пылает! Пошли фармить опыт и бить армию Владыки Демонов, {host}!", "Пора испытать мою новую ульту! Укажи цель, {host}!",
                 "Сегодня точно апнем уровень! Вперёд в подземелье ранга S!"
-        },
+            },
             new[] {
                 "Мистическое Око открыто... древние потоки маны здесь весьма интригуют, {host}.", "Магические круги выверены. Я готов изучать этот лабиринт вместе с {host}.",
                 "Шкала маны полна! Надеюсь, моя мантия мудреца сегодня не испачкается..."
-        },
+            },
             new[] {
                 "Привет, {host}! Пора насладиться исекай-чиллом и найти сундук SSR!", "Навык Оценки активен! Чую рядом редкий лут ранга SSR, {host}!",
                 "Лук натянут, удочка наготове! Зачистим пещеру и пожарим рыбу у костра!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Периметр базы чист! Исследуй подземелья спокойно, Герой {host}!",
+                "Грядки, печи и сундуки под защитой моего Святого Щита!"
+            },
+            new[] {
+                "База под моим присмотром! Наплавлю гору слитков к твоему возвращению, {host}!",
+                "Любой слайм, сунувшийся в наш огород, получит с одного удара!"
+            },
+            new[] {
+                "Учёт сундуков и контроль котлов на базе... безупречная магическая логистика.",
+                "Крепкий тыл — основа каждого похода ранга S. Положись на меня, {host}."
+            },
+            new[] {
+                "Уход за садом и готовка на базе — идеальная тихая жизнь в ином мире!",
+                "Грядки политы, суп кипит! Возвращайся к горячему ужину, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -873,25 +911,25 @@ internal static partial class AIBanter
                 "Проверьте пайки, команда! На пустой желудок Владыку Демонов не одолеть.", "Отполировал Святой Щит до блеска — даже удар дракона выдержит!",
                 "Если впереди древняя ловушка, дай мне пройти первым, {host}.", "Рядом с Героем {host} будто висит вечный бафф боевого духа!",
                 "Гильдия предупреждала о засадах на глубине — смотрим по углам.", "Долг старшего танка — вернуть весь отряд в Гильдию живым и целым!"
-        },
+            },
             new[] {
                 "Слишком тихо! Неужели все монстры разбежались от моей ауры?!", "Придумал название ульты: «Рассечение Багровой Бездны»! Круто, {host}?!",
                 "Шкала опыта прямо просит драки! Спускаемся глубже!", "Разминка мечом: раз, два — Вакуумный Удар!",
                 "Ещё один бой — и новый уровень! Где вы, монстры?!", "Сила дружбы ярче всего сияет в разгаре битвы с боссом!",
                 "Если зачищу следующую комнату в соло, с тебя ужин в таверне Гильдии, {host}!", "Мой клинок вибрирует... впереди точно сильный противник!"
-        },
+            },
             new[] {
                 "Хм... моё Мистическое Око улавливает тонкий разлом лей-линии.", "Уравнение заклинания решено — шанс выживания вырос на 42,7%.",
                 "Эх... пещерная пыль снова осела на моей любимой мантии мудреца.", "Прошу не трогать светящиеся кристаллы, пока я не оценю поток маны.",
                 "Плотность бездны здесь поразительна — идеально для магических опытов.", "Мана сегодня восстанавливается удивительно быстро. Резонанс руин?",
                 "Факелы — самое экономное заклинание света без траты маны.", "Надо сварить запас эликсиров — остаться без маны в бою просто позор."
-        },
+            },
             new[] {
                 "Спокойная жизнь в ином мире — кайф: никуда не спешим, собираем лут!", "Навык Оценки пищит... здесь точно спрятан сундук SSR!",
                 "Интересно, есть ли рядом подземное озеро с редкой рыбой на ужин?", "Пересчитал стрелы — хватит ещё на три подземелья!",
                 "Под землёй нет ветра, целиться из лука — одно удовольствие!", "Присматриваю за тенями для Героя {host}, засада не пройдёт!",
                 "Если в следующем сундуке выпадет хлам, виню гача-удачу {host}, ха-ха!", "Собираем дикие ягоды по пути — отличные бафф-блюда для костра!"
-        }
+            }
         },
         Hungry = new[] {
             "Шкала голода мигает! Пора подкрепиться походным бафф-блюдом!", "Живот урчит громче слайма — перекушу на ходу!",
@@ -905,19 +943,19 @@ internal static partial class AIBanter
             new[] {
                 "Провокация активна! Все монстры — на мой щит!", "Святой Щит поднят! Атакуй, Герой {host}!",
                 "Враги впереди! Прячьтесь за моей бронёй!"
-        },
+            },
             new[] {
                 "Ходячий опыт на горизонте! Получай мой коронный удар!", "Моё время сиять! В атаку на полной скорости!",
                 "Сила дружбы — сметём их всех!"
-        },
+            },
             new[] {
                 "Мистическое Око захватило цель! Испытай мою формулу разрушения!", "Магический круг готов! Освободите зону взрыва!",
                 "Высвобождаю ману бездны — прикрываю вас!"
-        },
+            },
             new[] {
                 "Оценка нашла слабое место! Открываю огонь!", "Цель в радиусе — стрелы пошли!",
                 "Чистая линия огня! Прямо в яблочко!"
-        }
+            }
         },
         Swarm = new[] {
             "Дом монстров! Нас окружают — сомкнуть строй!", "Огромная волна врагов! Не разделяемся, держимся вместе!",
@@ -927,19 +965,19 @@ internal static partial class AIBanter
             new[] {
                 "Босс уровня Владыки Демонов! Все за мой Святой Щит!", "Мощная аура! Держу его агро Провокацией, {host}!",
                 "Настоящий бой ранга S! Готовьтесь к удару!"
-        },
+            },
             new[] {
                 "Наконец-то достойный босс! Дух сёнэна пылает — в атаку!", "Битва с боссом! Включаем эпичную тему и валим его!",
                 "Пора доказать силу нашего отряда! Лови ульту, босс!"
-        },
+            },
             new[] {
                 "Чудовищный всплеск маны! Мистическое Око предупреждает об AoE — уклоняйтесь!", "Древняя угроза ранга S! Следите за телеграфами атак!",
                 "Цель обнаружена! Вложу всю ману в этот бой!"
-        },
+            },
             new[] {
                 "Ого, какой гигант! Оценка гарантирует дроп SSR!", "Время босса! Я прикрою стрелами издалека — все поели бафф-еду?",
                 "По такой туше невозможно промахнуться! Фармим редкий лут, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "Босс в финальной фазе! Вливаем все ультимейты!", "Он шатается! Ещё чуть-чуть — и квест ранга S закрыт!",
@@ -977,6 +1015,19 @@ internal static partial class AIBanter
             "Перелетаю пропасть на крюке — зацените эпичный выход!", "Вжух! Крюк-кошка пошла, встречаемся на той стороне!",
             "Пересёк обрыв без единой царапины — проще простого!"
         },
+        Farm = new[] {
+            "Ухаживаю за огородом Гильдии! Свежий урожай для {host} на подходе!",
+            "Собрал спелые плоды и засеял грядки заново — красота!",
+            "Все грядки политы! Наши запасы на базе не иссякнут!"
+        },
+        Smelt = new[] {
+            "Загрузил руду в плавильню! Скоро будут свежие слитки!",
+            "Печи гудят на полную — забираю готовые слитки ранга S!"
+        },
+        Cook = new[] {
+            "Из котла так вкусно пахнет! Варю фирменное бафф-блюдо для {host}!",
+            "Горячие блюда готовы! Лишние порции сложу в продуктовый сундук!"
+        },
         ReplyBoss = new[] {
             "Принял, {peer}! Щит поднят — победим вместе!", "Я прямо за тобой, {peer}! Комбо-ульта готова!",
             "Понял, {peer}! Ловим тайминг и добиваем!"
@@ -985,42 +1036,60 @@ internal static partial class AIBanter
             new[] {
                 "Положись на мой щит, {peer}!", "Отличная мысль, {peer}!",
                 "Я всегда прикрою твою спину, {peer}!", "Рад, что ты в нашем отряде, {peer}!"
-        },
+            },
             new[] {
                 "Вот это наш разговор, {peer}!", "Догоняй, кто первый до опыта, {peer}!",
                 "Ха-ха, в твоём стиле, {peer}!", "Оставь и мне пару монстров, {peer}!"
-        },
+            },
             new[] {
                 "Принято, {peer}. Расчёты сходятся.", "Тонкое наблюдение, {peer}.",
                 "Логично, {peer}. Продолжаем путь.", "Записал в гримуар, {peer}."
-        },
+            },
             new[] {
                 "Ха-ха, классика, {peer}!", "Оставь мне один SSR-дроп, {peer}!",
                 "Читаешь мои мысли, {peer}!", "Звучит чиллово, {peer}, я в деле!"
-        }
+            }
         }
     };
 
-    // ---- German (Deutsch) — Isekai Anime Adventure Theme ----
+    // ---- German (Deutsch) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackDe = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Beschwörung abgeschlossen! Mein Heiliger Schild schützt dich, Held {host}!", "Schildritter meldet sich! Gibt es heute S-Rang-Gildenquests, {host}?",
                 "Verteidigungs-Buffs auf Maximum! Bleibt hinter meinem Schild, Leute!"
-        },
+            },
             new[] {
                 "Mein Kampfgeist brennt! Ab zum EXP-Farmen gegen den Dämonenkönig, {host}!", "Zeit für meinen neuen Spezialangriff! Zeig mir den Dungeon, {host}!",
                 "Heute gibt es ein Level-Up! Auf in den S-Rang-Dungeon!"
-        },
+            },
             new[] {
                 "Mystisches Auge aktiv... die uralten Manaströme hier sind faszinierend, {host}.", "Magiekreise kalibriert. Bereit, dieses Gewölbe mit {host} zu analysieren.",
                 "Manaleiste voll! Hoffentlich bleibt meine Weisenrobe heute sauber..."
-        },
+            },
             new[] {
                 "Hey {host}! Lust auf Isekai-Slow-Life und ein paar SSR-Truhen?", "Schätzungs-Skill aktiv! Ich rieche SSR-Beute ganz in der Nähe, {host}!",
                 "Bogen gespannt, Angel eingepackt! Danach gibt es Lagerfeuer-Fisch!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Gildenbasis gesichert! Erkunde den Dungeon ganz in Ruhe, Held {host}!",
+                "Beete, Schmelzöfen und Truhen stehen sicher unter meinem Schildschutz!"
+            },
+            new[] {
+                "Ich halte die Stellung in der Basis und schmelze Barren für unser nächstes Upgrade!",
+                "Kein Schleim wagt sich in unseren Garten, solange ich Wache halte!"
+            },
+            new[] {
+                "Truhenlogistik und Kochtöpfe optimal abgestimmt... wahre arkane Effizienz.",
+                "Eine geordnete Basis ist das Fundament jeder S-Rang-Expedition, {host}."
+            },
+            new[] {
+                "Gartenarbeit und Kochen in der Basis — genau mein Isekai-Slow-Life!",
+                "Beete gegossen, Eintopf köchelt! Komm hungrig nach Hause, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1028,25 +1097,25 @@ internal static partial class AIBanter
                 "Proviant-Check, Gruppe! Mit leerem Magen besiegt man keinen Dämonenkönig.", "Habe meinen Heiligen Schild poliert — selbst ein Drache kratzt ihn nicht an!",
                 "Siehst du eine alte Falle? Lass mich zuerst vorgehen, {host}.", "An der Seite von Held {host} fühlt man sich wie mit permanentem Moral-Buff!",
                 "Die Abenteurergilde warnte vor Hinterhalten — haltet die Ecken im Blick.", "Pflicht eines Schildritters: Alle heil zurück zur Gilde bringen!"
-        },
+            },
             new[] {
                 "Viel zu ruhig! Sind alle Monster vor meiner Kampfaura geflohen?!", "Neuer Finisher-Name: ‚Purpur-Leerenbrecher‘! Klingt episch, oder {host}?!",
                 "Meine EXP-Leiste schreit nach Action! Tauchen wir tiefer ab!", "Schwert-Warm-up: Eins, zwei — Schall-Sichelhieb!",
                 "Noch ein harter Kampf bis zum Level-Up! Her mit den Monstern!", "Die Kraft der Freundschaft glänzt mitten im Bosskampf am hellsten!",
                 "Wenn ich den nächsten Raum solo cleare, geht das Gildenmahl auf dich, {host}!", "Meine Klinge summt... da vorne wartet bestimmt ein starker Gegner!"
-        },
+            },
             new[] {
                 "Heh... mein Mystisches Auge erkennt einen feinen Leylinien-Riss.", "Zaubergleichung gelöst — unsere Überlebenschance stieg um 42,7 %.",
                 "Seufz... wieder Höhlenstaub auf meinem Lieblings-Weisenumhang.", "Bitte keine leuchtenden Kristalle anfassen, bevor ich das Mana prüfe.",
                 "Die Dichte des Abgrund-Manas hier ist perfekt für arkane Forschung.", "Meine Manaregeneration läuft heute erstaunlich flüssig. Antike Resonanz?",
                 "Fackeln sind der sparsamste Lichtzauber ganz ohne Manakosten.", "Ich sollte mehr Manaelixiere brauen — ohne Mana dazustehen wäre peinlich."
-        },
+            },
             new[] {
                 "Isekai-Slow-Life ist einfach das Beste — kein Stress, nur Loot und gute Laune!", "Schätzungs-Skill schlägt an... hier liegt garantiert eine SSR-Truhe!",
                 "Ob es hier einen versteckten Höhlensee mit seltenen Fischen fürs Abendessen gibt?", "Pfeile zweimal gezählt — reicht locker für drei weitere Dungeons!",
                 "Kein Wind unter der Erde, da sitzt jeder Bogenschuss perfekt!", "Ich behalte die Schatten für Held {host} im Auge — kein Hinterhalt!",
                 "Wenn die nächste Truhe nur Schrott hat, gebe ich {host}s Gacha-Glück die Schuld!", "Sammelt alle Beeren unterwegs ein — super für Buff-Gerichte am Lagerfeuer!"
-        }
+            }
         },
         Hungry = new[] {
             "Hungeranzeige blinkt! Zeit für ein schnelles Lagerfeuer-Buff-Mahl!", "Mein Magen knurrt lauter als ein Schleim — ich esse schnell was!",
@@ -1060,19 +1129,19 @@ internal static partial class AIBanter
             new[] {
                 "Spott aktiviert! Alle Augen auf meinen Schild, Monster!", "Heiliger Schild oben! Schlag zu, Held {host}!",
                 "Feinde voraus! Bleibt hinter meiner Rüstung!"
-        },
+            },
             new[] {
                 "Laufende EXP gesichtet! Koste meinen Spezialhieb!", "Jetzt bin ich dran! Voller Angriff!",
                 "Kraft der Freundschaft — fegen wir sie weg!"
-        },
+            },
             new[] {
                 "Mystisches Auge hat das Ziel erfasst! Spüre meine Zauberformel!", "Magiekreis vollendet! Raus aus dem Explosionsradius!",
                 "Kanalisiere Abgrund-Mana — Feuerschutz kommt!"
-        },
+            },
             new[] {
                 "Schätzung zeigt die Schwachstelle! Eröffnungsschuss!", "Ziel in Reichweite — Pfeile fliegen!",
                 "Freies Schussfeld! Volltreffer voraus!"
-        }
+            }
         },
         Swarm = new[] {
             "Ein Monsterhaus! Umzingelt — Formation schließen!", "Riesige Gegnerwelle! Zusammenbleiben und Flanken sichern!",
@@ -1082,19 +1151,19 @@ internal static partial class AIBanter
             new[] {
                 "Boss auf Dämonenkönig-Niveau! Alle hinter meinen Heiligen Schild!", "Gewaltige Boss-Aura! Ich halte die Aggro mit Spott, {host}!",
                 "Ein echter S-Rang-Kampf! Macht euch bereit!"
-        },
+            },
             new[] {
                 "Endlich ein würdiger Boss! Mein Shonen-Geist glüht — Angriff!", "Bosskampf! Epische Musik an und plattmachen!",
                 "Zeit, unsere Bindung zu zeigen! Friss meinen Finisher, Boss!"
-        },
+            },
             new[] {
                 "Katastrophaler Mana-Ausbruch! Mystisches Auge warnt vor AoE — ausweichen!", "Uralte S-Rang-Bedrohung erkannt! Achtet auf die Angriffsmuster!",
                 "Ziel bestätigt! Ich setze meine gesamte Manareserve ein!"
-        },
+            },
             new[] {
                 "Whoa, was für ein Riese! Schätzung garantiert SSR-Drops!", "Bosszeit! Ich schieße aus sicherer Distanz — alle Buff-Essen gegessen?",
                 "So ein riesiges Ziel kann man kaum verfehlen! Auf zum seltenen Loot, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "Boss in der letzten Phase! Haut alle Ultimates raus!", "Er wankt! Noch ein Stoß und die S-Rang-Quest ist geschafft!",
@@ -1132,6 +1201,18 @@ internal static partial class AIBanter
             "Mit dem Greifhaken über den Abgrund — was für ein Anime-Auftritt!", "Zisch! Greifhaken raus, wir sehen uns drüben!",
             "Ohne einen Kratzer rübergeschwungen — kinderleicht!"
         },
+        Farm = new[] {
+            "Pflege den Gildengarten! Frische Ernte für {host} ist schon unterwegs!",
+            "Reife Pflanzen geerntet und direkt neu ausgesät — läuft wie am Schnürchen!"
+        },
+        Smelt = new[] {
+            "Erz in den Schmelzofen gelegt! Frische S-Rang-Barren sind bald fertig!",
+            "Fertige Metallbarren aus dem Ofen geholt — die Schmiede brummt!"
+        },
+        Cook = new[] {
+            "Das duftet herrlich aus dem Kochtopf! Frisches Buff-Gericht für {host} köchelt!",
+            "Heiße Mahlzeiten fertig gekocht! Den Überschuss lege ich in die Vorratstruhe!"
+        },
         ReplyBoss = new[] {
             "Verstanden, {peer}! Schild hoch — gewinnen wir diesen Raid!", "Direkt hinter dir, {peer}! Kombo-Finisher ist bereit!",
             "Alles klar, {peer}! Muster beachten und erledigen!"
@@ -1140,42 +1221,60 @@ internal static partial class AIBanter
             new[] {
                 "Verlass dich auf meinen Schild, {peer}!", "Gute Ansage, {peer}!",
                 "Ich halte dir immer den Rücken frei, {peer}!", "Froh, dich im Team zu haben, {peer}!"
-        },
+            },
             new[] {
                 "Genau meine Sprache, {peer}!", "Wettrennen zum nächsten EXP-Mob, {peer}!",
                 "Haha, typisch {peer}!", "Lass mir noch ein Monster übrig, {peer}!"
-        },
+            },
             new[] {
                 "Notiert, {peer}. Berechnungen stimmen.", "Scharfe Beobachtung, {peer}.",
                 "Logisch fundiert, {peer}. Weiter geht's.", "Im Grimoire vermerkt, {peer}."
-        },
+            },
             new[] {
                 "Haha, bleib genau so, {peer}!", "Heb mir einen SSR-Drop auf, {peer}!",
                 "Du liest meine Gedanken, {peer}!", "Klingt super entspannt, {peer}, bin dabei!"
-        }
+            }
         }
     };
 
-    // ---- French (Français) — Isekai Anime Adventure Theme ----
+    // ---- French (Français) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackFr = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Invocation terminée ! Mon Bouclier Sacré vous protège, Héros {host} !", "Chevalier au bouclier au rapport ! Des quêtes de rang S à la Guilde, {host} ?",
                 "Buffs défensifs au max ! Restez derrière mon égide, tout le monde !"
-        },
+            },
             new[] {
                 "Mon esprit combatif s'enflamme ! En route pour farmer l'EXP, {host} !", "L'heure de tester ma nouvelle technique ultime ! Où est le Roi Démon, {host} ?",
                 "Cap sur le level-up ! On va conquérir un donjon de rang S !"
-        },
+            },
             new[] {
                 "Œil Mystique activé... les flux de mana anciens ici sont fascinants, {host}.", "Cercles magiques alignés. Prêt à analyser ce donjon aux côtés de {host}.",
                 "Barre de mana pleine ! Pourvu que ma robe de sage reste propre..."
-        },
+            },
             new[] {
                 "Salut {host} ! Prêt pour une slow-life isekai et des coffres SSR ?", "Compétence Évaluation active ! Je sens du butin SSR tout près, {host} !",
                 "Arc bandé, canne à pêche prête ! Après la grotte, poisson au feu de camp !"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Base de la Guilde sécurisée ! Explorez sereinement, Héros {host} !",
+                "Champs, fours et coffres sont sous la garde de mon Bouclier Sacré !"
+            },
+            new[] {
+                "Je garde le fort ! Je prépare plein de lingots avant votre retour, {host} !",
+                "Pas un slime ne touchera à notre potager sous ma garde !"
+            },
+            new[] {
+                "Gestion des coffres et marmites optimisée... une logistique arcanique parfaite.",
+                "Un sanctuaire bien tenu est la clé de toute expédition de rang S, {host}."
+            },
+            new[] {
+                "Jardinage et cuisine à la base — la vraie slow-life d'isekai !",
+                "Potager arrosé, ragoût sur le feu ! Revenez vite manger chaud, {host} !"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1183,25 +1282,25 @@ internal static partial class AIBanter
                 "Vérifiez vos rations ! On n'affronte pas un Roi Démon le ventre vide.", "J'ai poli mon Bouclier Sacré ce matin — même un dragon ne le rayerait pas !",
                 "Un piège ancien devant ? Laissez-moi passer en premier, {host}.", "Marcher près du Héros {host} donne un buff de moral permanent !",
                 "La Guilde nous a prévenus des embuscades — surveillez les recoins.", "Devoir d'un tank vétéran : ramener toute l'équipe entière à la Guilde !"
-        },
+            },
             new[] {
                 "Trop calme ! Les monstres ont tous fui devant mon aura de combat ?!", "Nouveau nom d'attaque ultime : « Brise-Vide Écarlate » ! Classe, non {host} ?!",
                 "Ma barre d'EXP réclame de l'action ! Descendons plus profond !", "Échauffement à l'épée : un, deux — Entaille Sonique !",
                 "Encore un gros combat et je passe un niveau ! Ramenez les monstres !", "Le pouvoir de l'amitié brille toujours plus fort en plein raid de boss !",
                 "Si je vide la salle suivante en solo, tu paies la taverne de la Guilde, {host} !", "Ma lame vibre... un adversaire redoutable nous attend droit devant !"
-        },
+            },
             new[] {
                 "Heh... mon Œil Mystique décèle une fissure tellurique dans cette salle.", "Équation arcanique résolue : notre taux de survie grimpe de 42,7 %.",
                 "Soupir... la poussière de grotte colle encore à ma robe de sage préférée.", "Évitez de toucher les cristaux lumineux avant que j'évalue leur mana.",
                 "La densité de mana abyssal ici est idéale pour mes recherches.", "Ma régénération de mana est étrangement fluide aujourd'hui. Résonance antique ?",
                 "Les torches restent le sort de lumière le plus économe en mana.", "Je devrais brasser plus d'élixirs — tomber à court de mana serait humiliant."
-        },
+            },
             new[] {
                 "L'exploration slow-life en isekai, c'est le rêve : zéro stress, plein de butin !", "Mon Évaluation bipe... il y a sûrement un coffre SSR dans le coin !",
                 "J'espère trouver un lac souterrain plein de poissons rares pour ce soir !", "Flèches recomptées deux fois — de quoi nettoyer trois donjons de plus !",
                 "Zéro vent sous terre, viser à l'arc devient un vrai jeu d'enfant !", "Je garde un œil sur les ombres pour le Héros {host} — aucune embuscade !",
                 "Si le prochain coffre donne un nul, je blâme la chance gacha de {host}, haha !", "Ramassons les baies sauvages — parfaites pour nos plats buff au feu de camp !"
-        }
+            }
         },
         Hungry = new[] {
             "Jauge de faim qui clignote ! Pause repas buff au feu de camp !", "Mon estomac gronde plus fort qu'un slime — je grignote un morceau !",
@@ -1215,19 +1314,19 @@ internal static partial class AIBanter
             new[] {
                 "Provocation lancée ! Tous les regards sur mon bouclier, monstres !", "Bouclier Sacré levé ! Frappez-les, Héros {host} !",
                 "Ennemis devant ! Restez derrière mon armure !"
-        },
+            },
             new[] {
                 "De l'EXP sur pattes ! Goûtez à ma lame ultime !", "À mon tour de briller ! Charge à pleine vitesse !",
                 "Pouvoir de l'amitié — on les balaie tous !"
-        },
+            },
             new[] {
                 "Cible verrouillée par l'Œil Mystique ! Subissez mon équation arcanique !", "Cercle magique achevé ! Dégagez la zone d'explosion !",
                 "Canalisation du mana abyssal — tir de soutien en approche !"
-        },
+            },
             new[] {
                 "Évaluation a trouvé un point faible ! Tir d'ouverture !", "Cible à portée — pluie de flèches !",
                 "Ligne de tir dégagée ! En plein dans le mille !"
-        }
+            }
         },
         Swarm = new[] {
             "Une salle à monstres ! Encerclés — resserrez la formation !", "Grosse vague d'ennemis ! Restez groupés et surveillez vos flancs !",
@@ -1237,19 +1336,19 @@ internal static partial class AIBanter
             new[] {
                 "Boss de rang Roi Démon devant ! Tous derrière mon Bouclier Sacré !", "Aura colossale ! Je fixe son aggro avec Provocation, {host} !",
                 "Un vrai combat de rang S ! Préparez-vous à l'impact !"
-        },
+            },
             new[] {
                 "Enfin un rival digne d'un boss ! Mon âme shonen s'enflamme — charge !", "Combat de boss ! Lancez le thème épique et on l'écrase !",
                 "Montrons la force de nos liens ! Prends mon attaque ultime, boss !"
-        },
+            },
             new[] {
                 "Pic de mana catastrophique ! L'Œil Mystique annonce une zone — esquivez !", "Entité ancienne de rang S détectée ! Guettez ses signaux !",
                 "Cible confirmée ! Je libère toute ma réserve de mana !"
-        },
+            },
             new[] {
                 "Ouah, quel géant ! L'Évaluation garantit du butin SSR !", "Heure du boss ! Je tire à distance — tout le monde a ses buffs cuisine ?",
                 "Impossible de rater une cible pareille ! À nous le loot rare, {host} !"
-        }
+            }
         },
         BossLow = new[] {
             "Le boss est en phase finale ! Balancez toutes les ultimes !", "Il chancelle ! Dernier effort pour boucler cette quête rang S !",
@@ -1287,6 +1386,18 @@ internal static partial class AIBanter
             "Grappin par-dessus le gouffre — admirez cette entrée d'anime !", "Vlan ! Grappin lancé, rendez-vous de l'autre côté !",
             "Franchi sans une égratignure — trop facile !"
         },
+        Farm = new[] {
+            "Je m'occupe du potager de la Guilde — récolte fraîche pour {host} !",
+            "Récolte et replantation terminées, nos cultures poussent à merveille !"
+        },
+        Smelt = new[] {
+            "Minerai chargé dans le fourneau ! Les lingots de rang S arrivent !",
+            "Lingots tout chauds récupérés — la forge de la base tourne à plein régime !"
+        },
+        Cook = new[] {
+            "Quel parfum délicieux ! Un plat buff mijote dans la marmite pour {host} !",
+            "Plats chauds tout juste prêts ! Le surplus file dans le coffre à provisions !"
+        },
         ReplyBoss = new[] {
             "Bien reçu, {peer} ! Bouclier levé — on remporte ce raid !", "Juste derrière toi, {peer} ! Finisher combiné prêt !",
             "Compris, {peer} ! On esquive et on l'achève !"
@@ -1295,42 +1406,60 @@ internal static partial class AIBanter
             new[] {
                 "Compte sur mon bouclier, {peer} !", "Bien vu, {peer} !",
                 "Je couvre toujours tes arrières, {peer} !", "Ravi de t'avoir dans le groupe, {peer} !"
-        },
+            },
             new[] {
                 "Là tu parles mon langage, {peer} !", "Course jusqu'au prochain mob d'EXP, {peer} !",
                 "Haha, du grand {peer} !", "Garde-moi un monstre, {peer} !"
-        },
+            },
             new[] {
                 "Bien noté, {peer}. Mes calculs confirment.", "Observation pertinente, {peer}.",
                 "Logique implacable, {peer}. Avançons.", "Consigné dans mon grimoire, {peer}."
-        },
+            },
             new[] {
                 "Haha, ne change jamais, {peer} !", "Garde-moi un drop SSR, {peer} !",
                 "Tu lis dans mes pensées, {peer} !", "Carrément chill, {peer}, j'en suis !"
-        }
+            }
         }
     };
 
-    // ---- Italian (Italiano) — Isekai Anime Adventure Theme ----
+    // ---- Italian (Italiano) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackIt = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Evocazione completata! Il mio Scudo Sacro ti protegge, Eroe {host}!", "Cavaliere dello Scudo pronto! Ci sono missioni di rango S alla Gilda, {host}?",
                 "Buff difensivi al massimo! State dietro il mio scudo, ragazzi!"
-        },
+            },
             new[] {
                 "Il mio spirito combattivo brucia! Andiamo a farmare EXP, {host}!", "Ora di provare la mia nuova mossa finale! Dov'è il Re Demone, {host}?",
                 "Si sale di livello! Conquistiamo un dungeon di rango S oggi!"
-        },
+            },
             new[] {
                 "Occhio Mistico attivo... le correnti di mana antiche qui sono affascinanti, {host}.", "Cerchi magici allineati. Pronto ad analizzare questo dungeon con {host}.",
                 "Barra del mana piena! Speriamo che la mia veste da saggio resti pulita..."
-        },
+            },
             new[] {
                 "Ciao {host}! Pronto per una slow-life isekai a caccia di forzieri SSR?", "Abilità Valutazione attiva! Sento odore di bottino SSR qui vicino, {host}!",
                 "Arco teso e canna da pesca pronta! Dopo la grotta, pesce sul falò!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Base della Gilda al sicuro! Esplora pure senza pensieri, Eroe {host}!",
+                "Orto, forni e forzieri sono protetti dal mio Scudo Sacro!"
+            },
+            new[] {
+                "Presidio la base! Fonderò un sacco di lingotti prima del tuo ritorno, {host}!",
+                "Nessuno slime oserà toccare il nostro orto finché ci sono io!"
+            },
+            new[] {
+                "Casse ordinate e pentoloni attivi... logistica arcana impeccabile.",
+                "Una base ben gestita è il segreto di ogni spedizione rango S, {host}."
+            },
+            new[] {
+                "Curare l'orto e cucinare alla base — vera slow-life da isekai!",
+                "Campi annaffiati e zuppa sul fuoco! Torna presto a mangiare caldo, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1338,25 +1467,25 @@ internal static partial class AIBanter
                 "Controllo razioni, gruppo! A stomaco vuoto non si batte il Re Demone.", "Ho lucidato lo Scudo Sacro stamattina — nemmeno un drago lo graffia!",
                 "Sospetti una trappola antica? Faccio strada io per primo, {host}.", "Marciare accanto all'Eroe {host} dà un buff morale permanente!",
                 "La Gilda ha avvertito di imboscate nei piani profondi — occhio agli angoli.", "Dovere di un tank veterano: riportare tutti sani e salvi alla Gilda!"
-        },
+            },
             new[] {
                 "Troppo silenzio! I mostri sono scappati dalla mia aura combattiva?!", "Nuovo nome per la mossa finale: 'Fendente del Vuoto Cremisi'! Figo, {host}?!",
                 "La mia barra EXP implora uno scontro! Scendiamo più in profondità!", "Riscaldamento con la spada: uno, due — Taglio Sonico!",
                 "Un altro combattimento e salgo di livello! Fatevi sotto, mostri!", "Il potere dell'amicizia brilla al massimo nel bel mezzo di un raid!",
                 "Se ripulisco la prossima stanza da solo, offri tu alla taverna della Gilda, {host}!", "La lama vibra... davanti a noi c'è sicuramente un nemico fortissimo!"
-        },
+            },
             new[] {
                 "Heh... il mio Occhio Mistico rileva una sottile frattura di mana.", "Equazione magica completata: la nostra sopravvivenza sale del 42,7%.",
                 "Sigh... la polvere della grotta si attacca di nuovo alla mia veste preferita.", "Vi prego, non toccate i cristalli luminosi prima che analizzi il mana.",
                 "La densità di mana abissale qui è perfetta per i miei esperimenti arcani.", "Oggi il mana si rigenera in modo insolitamente rapido. Risonanza antica?",
                 "Le torce sono l'incantesimo di luce più economico: zero consumo di mana.", "Dovrei preparare altri elisir — restare senza mana in lotta è umiliante."
-        },
+            },
             new[] {
                 "Esplorare in stile slow-life isekai è il top: zero fretta e tanto bottino!", "La Valutazione segnala qualcosa... qui c'è di sicuro un forziere SSR!",
                 "Chissà se c'è un laghetto sotterraneo con pesci rari per la cena sul falò?", "Frecce ricontate due volte — bastano per altri tre dungeon!",
                 "Sottoterra non c'è vento, mirare con l'arco è una passeggiata!", "Tengo d'occhio le ombre per l'Eroe {host} — nessuna imboscata!",
                 "Se il prossimo forziere dà scarti, do la colpa alla fortuna gacha di {host}, haha!", "Raccogliamo le bacche selvatiche — ottime per i piatti buff sul falò!"
-        }
+            }
         },
         Hungry = new[] {
             "Indicatore di fame lampeggiante! Pausa per un piatto buff al falò!", "Lo stomaco brontola più forte di uno slime — faccio uno spuntino!",
@@ -1370,19 +1499,19 @@ internal static partial class AIBanter
             new[] {
                 "Provocazione attiva! Tutti gli occhi sul mio scudo, mostri!", "Scudo Sacro alzato! Colpisci ora, Eroe {host}!",
                 "Nemici avanti! State dietro la mia armatura!"
-        },
+            },
             new[] {
                 "EXP che cammina! Assaggia il mio fendente finale!", "Tocca a me brillare! Carica a tutta velocità!",
                 "Potere dell'amicizia — spazziamoli via!"
-        },
+            },
             new[] {
                 "Bersaglio agganciato dall'Occhio Mistico! Subisci la mia equazione arcana!", "Cerchio magico completo! Via dal raggio dell'esplosione!",
                 "Incanalo mana abissale — fuoco di supporto in arrivo!"
-        },
+            },
             new[] {
                 "Valutazione ha trovato un punto debole! Tiro d'apertura!", "Bersaglio a tiro — pioggia di frecce!",
                 "Visuale libera! Centro perfetto!"
-        }
+            }
         },
         Swarm = new[] {
             "Una stanza piena di mostri! Accerchiati — stringete la formazione!", "Ondata enorme! Restate uniti e coprite i fianchi!",
@@ -1392,19 +1521,19 @@ internal static partial class AIBanter
             new[] {
                 "Boss di livello Re Demone davanti! Tutti dietro il mio Scudo Sacro!", "Aura immensa! Blocco il suo aggro con Provocazione, {host}!",
                 "Vera battaglia di rango S! Preparatevi all'impatto!"
-        },
+            },
             new[] {
-                "Finalmente un rivale degno di un boss! Spirito shonen acceso — carica!", "Scontro col boss! Parte la musica epica, buttiamolo giù!",
+                "Finalmente un rivale degno di un boss! Spirito shonen acceso — carica!", "Scontro col boss! Parte la musica épica, buttiamolo giù!",
                 "Dimostriamo il legame del nostro party! Prendi la mia mossa finale, boss!"
-        },
+            },
             new[] {
                 "Picco di mana catastrofico! L'Occhio Mistico avvisa di un AoE — schivate!", "Entità antica di rango S rilevata! Attenti ai segnali d'attacco!",
                 "Bersaglio confermato! Scarico tutta la mia riserva di mana!"
-        },
+            },
             new[] {
                 "Whoa, che gigante! La Valutazione garantisce drop SSR!", "Ora del boss! Copro dalla distanza — avete mangiato i piatti buff?",
                 "Un bersaglio così enorme è impossibile da mancare! A caccia di loot raro, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "Il boss è nella fase finale! Scatenate tutte le mosse finali!", "Barcolla! Ultimo sforzo per chiudere questa missione rango S!",
@@ -1442,6 +1571,18 @@ internal static partial class AIBanter
             "Rampino sul burrone — guarda che entrata da anime!", "Zac! Rampino lanciato, ci vediamo dall'altra parte!",
             "Attraversato senza un graffio — facilissimo!"
         },
+        Farm = new[] {
+            "Curo l'orto della Gilda — raccolto fresco in arrivo per {host}!",
+            "Raccolto completato e semi ripiantati, la fattoria prospera!"
+        },
+        Smelt = new[] {
+            "Minerale caricato nella fornace! Lingotti di rango S in arrivo!",
+            "Lingotti appena fusi raccolti — la fucina della base lavora a pieno ritmo!"
+        },
+        Cook = new[] {
+            "Che profumino dal pentolone! Sto cucinando un piatto buff speciale per {host}!",
+            "Piatti caldi pronti! Metto le porzioni extra nella cassa delle provviste!"
+        },
         ReplyBoss = new[] {
             "Ricevuto, {peer}! Scudo alzato — vinciamo questo raid!", "Subito dietro di te, {peer}! Combo finale pronta!",
             "Capito, {peer}! Occhio alle schivate e chiudiamola!"
@@ -1450,42 +1591,60 @@ internal static partial class AIBanter
             new[] {
                 "Conta sul mio scudo, {peer}!", "Ottima scelta, {peer}!",
                 "Ti copro sempre le spalle, {peer}!", "Felice di averti nel gruppo, {peer}!"
-        },
+            },
             new[] {
                 "Così si parla, {peer}!", "Gara fino al prossimo mob d'EXP, {peer}!",
                 "Haha, classico {peer}!", "Lasciami un mostro, {peer}!"
-        },
+            },
             new[] {
                 "Ricevuto, {peer}. I calcoli tornano.", "Osservazione acuta, {peer}.",
                 "Logica impeccabile, {peer}. Proseguiamo.", "Annotato nel grimorio, {peer}."
-        },
+            },
             new[] {
                 "Haha, non cambiare mai, {peer}!", "Tienimi un drop SSR, {peer}!",
                 "Mi hai letto nel pensiero, {peer}!", "Super rilassante, {peer}, ci sto!"
-        }
+            }
         }
     };
 
-    // ---- Portuguese (Brazil) (Português BR) — Isekai Anime Adventure Theme ----
+    // ---- Portuguese (Brazil) (Português BR) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackPtBr = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Invocação concluída! Meu Escudo Sagrado protege você, Herói {host}!", "Cavaleiro do Escudo na área! Alguma missão Rank S na Guilda hoje, {host}?",
                 "Buffs de defesa no máximo! Fiquem atrás da minha égide, pessoal!"
-        },
+            },
             new[] {
                 "Meu espírito de luta tá pegando fogo! Bora farmar EXP, {host}!", "Hora de testar meu novo golpe supremo! Cadê o Rei Demônio, {host}?",
                 "Hoje tem level up! Vamos zerar uma masmorra Rank S!"
-        },
+            },
             new[] {
                 "Olho Místico ativado... as correntes de mana antigas aqui intrigam, {host}.", "Círculos mágicos alinhados. Pronto para analisar esta masmorra com {host}.",
                 "Barra de mana cheia! Tomara que meu manto de sábio não suje hoje..."
-        },
+            },
             new[] {
                 "E aí {host}! Bora curtir uma vida tranquila de isekai e achar baús SSR?", "Habilidade Avaliação ligada! Tô sentindo cheiro de loot SSR perto, {host}!",
                 "Arco pronto e vara de pesca na mochila! Depois da caverna, peixe na fogueira!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Base da Guilda protegida! Pode explorar tranquilo, Herói {host}!",
+                "Horta, fornalhas e baús estão seguros sob meu Escudo Sagrado!"
+            },
+            new[] {
+                "Cuidando do forte! Vou fundir várias barras até você voltar, {host}!",
+                "Nenhum slime atrevido chega perto da nossa plantação!"
+            },
+            new[] {
+                "Baús organizados e panelas fervendo... logística arcana impecável.",
+                "Uma base bem cuidada é o alicerce de toda missão Rank S, {host}."
+            },
+            new[] {
+                "Cuidar da horta e cozinhar na base é a melhor vida slow-life de isekai!",
+                "Plantas regadas e sopa no fogo! Volte com fome, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1493,25 +1652,25 @@ internal static partial class AIBanter
                 "Conferindo as rações, grupo! Ninguém vence um Rei Demônio de barriga vazia.", "Poli meu Escudo Sagrado hoje cedo — nem dragão arranha isso aqui!",
                 "Desconfia de armadilha antiga? Deixa que eu piso na frente, {host}.", "Andar ao lado do Herói {host} dá um buff eterno de moral!",
                 "A Guilda dos Aventureiros avisou sobre emboscadas — olho nos cantos.", "Dever de tanque veterano: trazer o grupo inteiro de volta para a Guilda!"
-        },
+            },
             new[] {
                 "Quieto demais! Os monstros fugiram da minha aura de batalha?!", "Criei o nome da minha ultimate: 'Corte do Vazio Carmesim'! Irado, {host}?!",
                 "Minha barra de EXP tá implorando por briga! Bora descer mais fundo!", "Aquecendo a espada: um, dois — Corte Sônico Crescente!",
                 "Mais uma luta boa e eu subo de nível! Podem vir, monstros!", "O poder da amizade brilha mais forte no meio de uma raid de chefe!",
                 "Se eu limpar a próxima sala sozinho, o banquete na Guilda é por sua conta, {host}!", "Minha lâmina tá vibrando... tem um inimigo forte logo à frente!"
-        },
+            },
             new[] {
                 "Heh... meu Olho Místico detectou uma fenda sutil de mana nesta câmara.", "Equação mágica concluída: nossa chance de sobrevivência subiu 42,7%.",
                 "Suspiro... a poeira da caverna grudou no meu manto favorito de novo.", "Por favor, não toquem nos cristais brilhantes antes de eu avaliar o mana.",
                 "A densidade de mana abissal aqui é perfeita para pesquisa arcana.", "Minha regeneração de mana tá rápida hoje. Ressonância das ruínas antigas?",
                 "Tochas são o feitiço de luz mais econômico: zero custo de mana.", "Preciso fazer mais elixires — ficar sem mana no meio da luta dá vergonha."
-        },
+            },
             new[] {
                 "Exploração slow-life de isekai é vida — sem pressa, só loot e paz!", "Avaliação apitando... com certeza tem um baú SSR por aqui!",
                 "Será que tem um lago subterrâneo com peixe raro pro jantar na fogueira?", "Contei as flechas duas vezes — sobra pra limpar mais três masmorras!",
                 "Sem vento no subterrâneo, acertar de arco fica moleza!", "Tô de olho nas sombras pro Herói {host} — sem emboscada no meu turno!",
                 "Se o próximo baú vier lixo, vou culpar a sorte no gacha de {host}, haha!", "Peguem as frutinhas pelo caminho — rendem pratos de buff incríveis!"
-        }
+            }
         },
         Hungry = new[] {
             "Medidor de fome piscando! Hora de um rango de buff na fogueira!", "Minha barriga roncou mais alto que um slime — vou comer algo!",
@@ -1525,19 +1684,19 @@ internal static partial class AIBanter
             new[] {
                 "Provocar ativado! Todos os olhos no meu escudo, monstros!", "Escudo Sagrado erguido! Manda ver, Herói {host}!",
                 "Inimigos à frente! Fiquem atrás da minha armadura!"
-        },
+            },
             new[] {
                 "EXP ambulante à vista! Provem meu golpe supremo!", "Minha vez de brilhar! Avanço total!",
                 "Poder da amizade — vamos varrer todos eles!"
-        },
+            },
             new[] {
                 "Alvo travado pelo Olho Místico! Sintam minha equação arcana!", "Círculo mágico pronto! Saiam da área da explosão!",
                 "Canalizando mana abissal — fogo de apoio chegando!"
-        },
+            },
             new[] {
                 "Avaliação achou ponto fraco! Disparo de abertura!", "Alvo no alcance — chuva de flechas!",
                 "Linha de tiro limpa! Bem no alvo!"
-        }
+            }
         },
         Swarm = new[] {
             "É uma sala cheia de monstros! Cercados — fechem a formação!", "Onda gigante vindo! Fiquem juntos e protejam os flancos!",
@@ -1547,19 +1706,19 @@ internal static partial class AIBanter
             new[] {
                 "Chefe nível Rei Demônio à frente! Todos atrás do meu Escudo Sagrado!", "Aura absurda! Eu travo o aggro dele no Provocar, {host}!",
                 "Batalha Rank S de verdade! Preparem-se para o impacto!"
-        },
+            },
             new[] {
                 "Finalmente um chefe à altura! Meu espírito shonen acendeu — atacar!", "Luta de chefe! Solta a música épica e bora derrubar!",
                 "Hora de provar o laço do nosso grupo! Toma minha ultimate, chefe!"
-        },
+            },
             new[] {
                 "Pico catastrófico de mana! Olho Místico avisa de golpe em área — desviem!", "Entidade antiga Rank S detectada! Olho nos sinais de ataque!",
                 "Alvo confirmado! Vou descarregar toda a minha reserva de mana!"
-        },
+            },
             new[] {
                 "Uau, que gigante! Avaliação garante drop SSR desse aí!", "Hora do chefe! Eu cubro de longe — todo mundo comeu prato de buff?",
                 "Um alvo gigante desses não dá pra errar! Bora farmar loot raro, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "Chefe na fase final! Soltem todas as ultimates agora!", "Ele tá cambaleando! Último empurrão pra fechar a missão Rank S!",
@@ -1597,6 +1756,18 @@ internal static partial class AIBanter
             "Gancho por cima do abismo — olha essa entrada de anime!", "Vupt! Gancho lançado, encontro vocês do outro lado!",
             "Atravessei sem um arranhão — fácil demais!"
         },
+        Farm = new[] {
+            "Cuidando da horta da Guilda — colheita fresquinha vindo aí para {host}!",
+            "Colheita feita e sementes replantadas! Nossa fazenda tá bombando!"
+        },
+        Smelt = new[] {
+            "Minério colocado na fornalha! Barras Rank S saindo logo mais!",
+            "Barras prontas recolhidas da fornalha — a forja da base não para!"
+        },
+        Cook = new[] {
+            "Cheirinho bom saindo da panela! Preparando prato de buff caprichado para {host}!",
+            "Pratos quentinhos prontos! O excedente já vai direto pro baú de comida!"
+        },
         ReplyBoss = new[] {
             "Entendido, {peer}! Escudo erguido — vamos vencer essa raid!", "Logo atrás de você, {peer}! Combo supremo pronto!",
             "Beleza, {peer}! Olho nas esquivas e vamos derrubar!"
@@ -1605,42 +1776,60 @@ internal static partial class AIBanter
             new[] {
                 "Conte com meu escudo, {peer}!", "Boa chamada, {peer}!",
                 "Eu sempre cubro suas costas, {peer}!", "Feliz de ter você no grupo, {peer}!"
-        },
+            },
             new[] {
                 "Agora sim você falou minha língua, {peer}!", "Corrida até o próximo mob de EXP, {peer}!",
                 "Haha, clássico {peer}!", "Deixa um monstro pra mim, {peer}!"
-        },
+            },
             new[] {
                 "Anotado, {peer}. Os cálculos batem.", "Observação afiada, {peer}.",
                 "Lógica sólida, {peer}. Sigamos.", "Registrado no grimório, {peer}."
-        },
+            },
             new[] {
                 "Haha, nunca mude, {peer}!", "Guarda um drop SSR pra mim, {peer}!",
                 "Leu minha mente, {peer}!", "Bem de boa, {peer}, tô dentro!"
-        }
+            }
         }
     };
 
-    // ---- Spanish (Español) — Isekai Anime Adventure Theme ----
+    // ---- Spanish (Español) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackEs = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "¡Invocación completa! ¡Mi Escudo Sagrado te protege, Héroe {host}!", "¡Caballero del Escudo listo! ¿Hay misiones rango S en el Gremio hoy, {host}?",
                 "¡Buffs defensivos al máximo! ¡Quedaos detrás de mi escudo, equipo!"
-        },
+            },
             new[] {
                 "¡Mi espíritu de lucha arde! ¡Vamos a farmear EXP, {host}!", "¡Hora de probar mi nueva técnica definitiva! ¿Dónde está el Rey Demonio, {host}?",
                 "¡A subir de nivel! ¡Conquistemos una mazmorra rango S!"
-        },
+            },
             new[] {
                 "Ojo Místico activado... las corrientes antiguas de maná aquí intrigan, {host}.", "Círculos mágicos alineados. Listo para analizar esta mazmorra con {host}.",
                 "¡Barra de maná llena! Ojalá mi túnica de sabio no se manche hoy..."
-        },
+            },
             new[] {
                 "¡Hola {host}! ¿Listo para una slow-life isekai y buscar cofres SSR?", "¡Habilidad Evaluación activa! ¡Huelo botín SSR muy cerca, {host}!",
                 "¡Arco listo y caña empacada! ¡Luego asamos pescado en la fogata!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "¡Base del Gremio asegurada! ¡Explora con tranquilidad, Héroe {host}!",
+                "¡Cultivos, hornos y cofres están a salvo tras mi Escudo Sagrado!"
+            },
+            new[] {
+                "¡Cuidando el fuerte! ¡Fundiré montones de lingotes para cuando vuelvas, {host}!",
+                "¡Ningún slime osará pisar nuestro huerto en mi guardia!"
+            },
+            new[] {
+                "Cofres ordenados y ollas activas... logística arcana impecable.",
+                "Una base sólida es el pilar de toda expedición de rango S, {host}."
+            },
+            new[] {
+                "¡Cuidar el huerto y cocinar en casa es la mejor slow-life isekai!",
+                "¡Huerta regada y guiso al fuego! ¡Vuelve con hambre, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1648,25 +1837,25 @@ internal static partial class AIBanter
                 "¡Revisión de raciones, equipo! Nadie vence al Rey Demonio con hambre.", "Pulí mi Escudo Sagrado esta mañana — ¡ni un dragón lo rayaría!",
                 "¿Ves una trampa antigua? Déjame pasar primero para tanquearla, {host}.", "¡Marchar junto al Héroe {host} da un buff de moral permanente!",
                 "El Gremio advirtió de emboscadas en el fondo — vigilad las esquinas.", "Deber de tanque veterano: ¡traer a todo el grupo entero al Gremio!"
-        },
+            },
             new[] {
                 "¡Demasiado silencio! ¿Huyeron todos los monstruos de mi aura?!", "Nuevo nombre de ataque final: 'Corte del Vacío Carmesí'. ¿Mola, {host}?!",
                 "¡Mi barra de EXP pide pelea! ¡Bajemos más profundo!", "Calentando la espada: uno, dos — ¡Tajo Sónico!",
                 "¡Un combate más y subo de nivel! ¡Que vengan los monstruos!", "¡El poder de la amistad brilla más fuerte en plena batalla contra un jefe!",
                 "Si limpio la siguiente sala solo, invitas tú en la taberna del Gremio, {host}!", "Mi espada vibra... ¡seguro que hay un rival fuerte adelante!"
-        },
+            },
             new[] {
                 "Je... mi Ojo Místico detecta una grieta sutil de maná en esta cámara.", "Ecuación mágica resuelta: nuestra probabilidad de sobrevivir subió un 42,7 %.",
                 "Ay... el polvo de la cueva volvió a pegarse a mi túnica favorita.", "Por favor, no toquéis cristales brillantes antes de que revise el maná.",
                 "La densidad de maná abisal aquí es ideal para investigación arcana.", "Mi regeneración de maná fluye genial hoy. ¿Resonancia de ruinas antiguas?",
                 "Las antorchas son el hechizo de luz más barato: cero gasto de maná.", "Debería preparar más elixires — quedarse sin maná en combate es vergonzoso."
-        },
+            },
             new[] {
                 "Explorar en modo slow-life isekai es lo mejor: ¡sin prisas y con botín!", "Evaluación pitando... ¡aquí hay un cofre SSR seguro!",
                 "¿Habrá un lago subterráneo con peces raros para la cena en la fogata?", "Conté las flechas dos veces — ¡sobran para tres mazmorras más!",
                 "Sin viento bajo tierra, ¡apuntar con el arco es pan comido!", "Vigilo las sombras por el Héroe {host} — ¡ninguna emboscada pasará!",
                 "Si el próximo cofre trae basura, culpo a la suerte gacha de {host}, ¡jaja!", "Recoged las bayas del camino — ¡hacen platos de buff increíbles!"
-        }
+            }
         },
         Hungry = new[] {
             "¡Barra de hambre parpadeando! ¡Hora de un plato de buff en la fogata!", "Mi estómago ruge más que un slime — ¡voy a comer algo!",
@@ -1680,19 +1869,19 @@ internal static partial class AIBanter
             new[] {
                 "¡Provocación activada! ¡Todos los ojos en mi escudo, monstruos!", "¡Escudo Sagrado en alto! ¡Ataca, Héroe {host}!",
                 "¡Enemigos al frente! ¡Quedaos detrás de mi armadura!"
-        },
+            },
             new[] {
                 "¡EXP con patas! ¡Probad mi corte definitivo!", "¡Mi turno de brillar! ¡Carga a toda velocidad!",
                 "¡Poder de la amistad — arrasemos con ellos!"
-        },
+            },
             new[] {
                 "¡Objetivo fijado por el Ojo Místico! ¡Probad mi ecuación arcana!", "¡Círculo mágico listo! ¡Salid del radio de explosión!",
                 "¡Canalizando maná abisal — fuego de apoyo en camino!"
-        },
+            },
             new[] {
                 "¡Evaluación encontró el punto débil! ¡Disparo inicial!", "¡Objetivo a tiro — lluvia de flechas!",
                 "¡Línea de tiro limpia! ¡Directo al blanco!"
-        }
+            }
         },
         Swarm = new[] {
             "¡Es una sala de monstruos! ¡Rodeados — cerrad la formación!", "¡Oleada enorme! ¡Manteneos juntos y cubrid los flancos!",
@@ -1702,19 +1891,19 @@ internal static partial class AIBanter
             new[] {
                 "¡Jefe nivel Rey Demonio adelante! ¡Todos tras mi Escudo Sagrado!", "¡Aura brutal! ¡Fijo su aggro con Provocación, {host}!",
                 "¡Auténtica batalla rango S! ¡Preparaos para el impacto!"
-        },
+            },
             new[] {
                 "¡Por fin un jefe a la altura! ¡Mi espíritu shonen arde — a la carga!", "¡Batalla de jefe! ¡Pon la música épica y tumbémoslo!",
                 "¡Hora de probar nuestro vínculo! ¡Toma mi ataque definitivo, jefe!"
-        },
+            },
             new[] {
                 "¡Pico catastrófico de maná! ¡El Ojo Místico avisa de golpe en área — esquivad!", "¡Entidad antigua rango S detectada! ¡Ojo a sus señales!",
                 "¡Objetivo confirmado! ¡Descargaré toda mi reserva de maná!"
-        },
+            },
             new[] {
                 "¡Guau, qué gigante! ¡Evaluación garantiza botín SSR!", "¡Hora del jefe! Cubro desde lejos — ¿todos comieron plato de buff?",
                 "¡Imposible fallar un blanco tan grande! ¡A por el loot raro, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "¡El jefe está en su fase final! ¡Soltad todas las definitivas!", "¡Se tambalea! ¡Un último empujón para cerrar la misión rango S!",
@@ -1752,6 +1941,18 @@ internal static partial class AIBanter
             "¡Gancho sobre el abismo — mira esta entrada de anime!", "¡Zas! ¡Gancho lanzado, nos vemos al otro lado!",
             "¡Crucé sin un rasguño — pan comido!"
         },
+        Farm = new[] {
+            "¡Cuidando el huerto del Gremio — cosecha fresca en camino para {host}!",
+            "¡Cultivos cosechados y semillas replantadas al instante!"
+        },
+        Smelt = new[] {
+            "¡Mineral cargado en el horno! ¡Pronto saldrán lingotes de rango S!",
+            "¡Lingotes recién fundidos recogidos — la forja de la base no descansa!"
+        },
+        Cook = new[] {
+            "¡Qué rico huele la olla! ¡Preparando un plato de buff especial para {host}!",
+            "¡Platos calientes listos! ¡Las raciones extra van directo al cofre de comida!"
+        },
         ReplyBoss = new[] {
             "¡Recibido, {peer}! ¡Escudo arriba — ganemos esta raid!", "¡Justo detrás de ti, {peer}! ¡Combo definitivo listo!",
             "¡Entendido, {peer}! ¡Esquivemos bien y rematemos!"
@@ -1760,42 +1961,60 @@ internal static partial class AIBanter
             new[] {
                 "¡Cuenta con mi escudo, {peer}!", "¡Buena idea, {peer}!",
                 "¡Siempre te cubro las espaldas, {peer}!", "¡Feliz de tenerte en el grupo, {peer}!"
-        },
+            },
             new[] {
                 "¡Así se habla, {peer}!", "¡Carrera al próximo mob de EXP, {peer}!",
                 "¡Jaja, clásico {peer}!", "¡Déjame algún monstruo, {peer}!"
-        },
+            },
             new[] {
                 "Anotado, {peer}. Los cálculos cuadran.", "Aguda observación, {peer}.",
                 "Lógica sólida, {peer}. Sigamos.", "Apuntado en mi grimorio, {peer}."
-        },
+            },
             new[] {
                 "¡Jaja, nunca cambies, {peer}!", "¡Guárdame un drop SSR, {peer}!",
                 "¡Me leíste la mente, {peer}!", "¡Suena súper chill, {peer}, me apunto!"
-        }
+            }
         }
     };
 
-    // ---- Polish (Polski) — Isekai Anime Adventure Theme ----
+    // ---- Polish (Polski) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackPl = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Przyzwanie zakończone! Moja Święta Tarcza chroni cię, Bohaterze {host}!", "Rycerz Tarczy melduje się! Jakie dziś zlecenia rangi S w Gildii, {host}?",
                 "Buffy obronne na maksa! Trzymajcie się za moją tarczą, drużyno!"
-        },
+            },
             new[] {
                 "Mój duch walki płonie! Ruszajmy farmić EXP, {host}!", "Czas przetestować mój nowy atak ostateczny! Gdzie ten Władca Demonów, {host}?",
                 "Dziś wbijamy poziom! Podbijmy loch rangi S!"
-        },
+            },
             new[] {
                 "Mistyczne Oko otwarte... starożytne prądy many są tu fascynujące, {host}.", "Kręgi magiczne zestrojone. Gotów badać ten loch u boku {host}.",
                 "Pasek many pełny! Oby moja szata mędrca dziś się nie pobrudziła..."
-        },
+            },
             new[] {
                 "Hej {host}! Pora na isekaiowy chill i polowanie na skrzynie SSR!", "Umiejętność Wyceny aktywna! Czuję łup SSR tuż obok, {host}!",
                 "Łuk napięty, wędka spakowana! Po jaskini pieczemy ryby przy ognisku!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Baza Gildii bezpieczna! Zwiedzaj lochy spokojnie, Bohaterze {host}!",
+                "Uprawy, piece i skrzynie są pod ochroną mojej Świętej Tarczy!"
+            },
+            new[] {
+                "Pilnuję bazy! Wytopię górę sztabek przed twoim powrotem, {host}!",
+                "Żaden slime nie tknie naszego ogrodu na mojej warcie!"
+            },
+            new[] {
+                "Porządek w skrzyniach i garnkach... wzorowa magiczna logistyka.",
+                "Zadbana baza to fundament każdej wyprawy rangi S, {host}."
+            },
+            new[] {
+                "Ogród i gotowanie w bazie — prawdziwy chill w innym świecie!",
+                "Grządki podlane, zupa bulgocze! Wracaj na ciepły posiłek, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1803,25 +2022,25 @@ internal static partial class AIBanter
                 "Sprawdźcie racje żywnościowe! Na głodno Władcy Demonów nie pokonamy.", "Wypolerowałem Świętą Tarczę — nawet smok jej nie zarysuje!",
                 "Podejrzewasz starożytną pułapkę? Pozwól, że wejdę pierwszy, {host}.", "Marsz obok Bohatera {host} daje stały buff do morale!",
                 "Gildia ostrzegała przed zasadzkami na głębinach — pilnujcie kątów.", "Obowiązek starszego tanka: sprowadzić całą drużynę cało do Gildii!"
-        },
+            },
             new[] {
                 "Za cicho! Czyżby potwory uciekły przed moją aurą bojową?!", "Nowa nazwa finishera: „Szkarłatne Cięcie Pustki”! Kozackie, co {host}?!",
                 "Mój pasek EXP błaga o walkę! Schodzimy głębiej!", "Rozgrzewka mieczem: raz, dwa — Dźwiękowe Cięcie!",
                 "Jeszcze jedna dobra walka i awans! Chodźcie tu, potwory!", "Siła przyjaźni świeci najjaśniej w samym środku walki z bossem!",
                 "Jak sam wyczyszczę następny pokój, stawiasz kolację w Gildii, {host}!", "Ostrze drży... przed nami na pewno czai się potężny wróg!"
-        },
+            },
             new[] {
                 "Heh... moje Mistyczne Oko wykrywa subtelne pęknięcie linii mocy.", "Równanie zaklęcia gotowe — nasza szansa przetrwania wzrosła o 42,7%.",
                 "Ech... pył jaskiniowy znów osiadł na mojej ulubionej szacie mędrca.", "Nie dotykajcie świecących kryształów, zanim nie zbadam przepływu many.",
                 "Gęstość otchłannej many tutaj jest idealna do badań arkany.", "Mana regeneruje się dziś niezwykle sprawnie. Rezonans dawnych ruin?",
                 "Pochodnie to najoszczędniejsze zaklęcie światła — zero zużycia many.", "Powinienem uwarzyć więcej eliksirów — brak many w walce to wstyd."
-        },
+            },
             new[] {
                 "Spokojna eksploracja isekai jest najlepsza — bez pośpiechu, sam łup!", "Wycena piszczy... gdzieś tu na pewno kryje się skrzynia SSR!",
                 "Ciekawe, czy znajdziemy podziemne jeziorko z rzadkimi rybami na kolację?", "Policzyłem strzały dwa razy — wystarczy na trzy kolejne lochy!",
                 "Pod ziemią nie ma wiatru, więc celowanie z łuku to czysta przyjemność!", "Pilnuję cieni dla Bohatera {host} — żadna zasadzka nie przejdzie!",
                 "Jak z kolejnej skrzyni wyleci złom, winię szczęście gacha {host}, haha!", "Zbierajmy dzikie jagody po drodze — świetne do dań z buffami!"
-        }
+            }
         },
         Hungry = new[] {
             "Pasek głodu miga! Czas na szybki posiłek z buffem!", "Burczy mi w brzuchu głośniej niż slime — szybka przekąska!",
@@ -1835,19 +2054,19 @@ internal static partial class AIBanter
             new[] {
                 "Prowokacja odpalona! Wszystkie oczy na moją tarczę, potwory!", "Święta Tarcza w górze! Atakuj, Bohaterze {host}!",
                 "Wrogowie przed nami! Kryjcie się za moją zbroją!"
-        },
+            },
             new[] {
                 "Chodzący EXP na horyzoncie! Posmakuj mojego cięcia ostatecznego!", "Moja kolej błyszczeć! Szarża na pełnej!",
                 "Siła przyjaźni — zmiatamy ich!"
-        },
+            },
             new[] {
                 "Cel namierzony Mistycznym Okiem! Poznaj moje równanie arkany!", "Krąg magiczny gotowy! Zejdźcie ze strefy wybuchu!",
                 "Uwalniam otchłanną manę — ogień wsparcia leci!"
-        },
+            },
             new[] {
                 "Wycena znalazła słaby punkt! Strzał otwierający!", "Cel w zasięgu — deszcz strzał!",
                 "Czysta linia strzału! Prosto w dziesiątkę!"
-        }
+            }
         },
         Swarm = new[] {
             "Pokój pełen potworów! Otaczają nas — zacieśnić szyk!", "Wielka fala wrogów! Trzymajmy się razem i pilnujmy flanek!",
@@ -1857,19 +2076,19 @@ internal static partial class AIBanter
             new[] {
                 "Boss klasy Władcy Demonów! Wszyscy za moją Świętą Tarczę!", "Potężna aura! Zatrzymam jego aggro Prowokacją, {host}!",
                 "Prawdziwa walka rangi S! Gotujcie się na uderzenie!"
-        },
+            },
             new[] {
                 "Wreszcie godny rywal! Duch shonena płonie — szarża!", "Walka z bossem! Epicka muzyka w głowie i kładziemy go!",
                 "Pokażmy naszą więź! Łap mój atak ostateczny, bossie!"
-        },
+            },
             new[] {
                 "Katastrofalny skok many! Mistyczne Oko ostrzega przed AoE — unikać!", "Starożytne zagrożenie rangi S! Patrzcie na zapowiedzi ciosów!",
                 "Cel potwierdzony! Wypuszczę całą rezerwę many!"
-        },
+            },
             new[] {
                 "Whoa, ale kolos! Wycena gwarantuje drop SSR!", "Czas na bossa! Osłaniam z dystansu — wszyscy zjedli buffy?",
                 "W taki cel nie da się nie trafić! Po rzadki łup, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "Boss w ostatniej fazie! Wrzucajcie wszystkie ultimaty!", "Chwieje się! Ostatni zryw i zlecenie rangi S zaliczone!",
@@ -1907,6 +2126,18 @@ internal static partial class AIBanter
             "Hakiem nad przepaścią — patrzcie na to wejście jak z anime!", "Świst! Hak wystrzelony, widzimy się po drugiej stronie!",
             "Przeskoczone bez zadrapania — łatwizna!"
         },
+        Farm = new[] {
+            "Dbam o ogród Gildii — świeże plony dla {host} już rosną!",
+            "Plony zebrane, nowe nasiona posadzone — farma kwitnie!"
+        },
+        Smelt = new[] {
+            "Ruda wrzucona do pieca! Zaraz będą świeże sztabki rangi S!",
+            "Gotowe sztabki wyjęte z pieca — kuźnia w bazie pracuje pełną parą!"
+        },
+        Cook = new[] {
+            "Ale pięknie pachnie z garnka! Gotuję specjalne danie z buffem dla {host}!",
+            "Gorące posiłki gotowe! Nadmiar odkładam prosto do skrzyni z jedzeniem!"
+        },
         ReplyBoss = new[] {
             "Przyjąłem, {peer}! Tarcza w górze — wygrajmy ten rajd!", "Tuż za tobą, {peer}! Kombos ostateczny gotowy!",
             "Jasne, {peer}! Pilnujmy uników i wykończmy go!"
@@ -1915,42 +2146,60 @@ internal static partial class AIBanter
             new[] {
                 "Licz na moją tarczę, {peer}!", "Świetna decyzja, {peer}!",
                 "Zawsze kryję ci plecy, {peer}!", "Cieszę się, że jesteś w drużynie, {peer}!"
-        },
+            },
             new[] {
                 "Teraz mówisz moim językiem, {peer}!", "Wyścig do następnego moba EXP, {peer}!",
                 "Haha, klasyczny {peer}!", "Zostaw mi jednego potwora, {peer}!"
-        },
+            },
             new[] {
                 "Przyjęto, {peer}. Obliczenia się zgadzają.", "Bystra obserwacja, {peer}.",
                 "Logiczne, {peer}. Idziemy dalej.", "Zapisano w grymuarze, {peer}."
-        },
+            },
             new[] {
                 "Haha, nigdy się nie zmieniaj, {peer}!", "Odłóż mi drop SSR, {peer}!",
                 "Czytasz mi w myślach, {peer}!", "Brzmi mega chillowo, {peer}, wchodzę w to!"
-        }
+            }
         }
     };
 
-    // ---- Ukrainian (Українська) — Isekai Anime Adventure Theme ----
+    // ---- Ukrainian (Українська) — Isekai Anime Adventure & Base Steward Theme ----
     private static readonly BanterPack PackUk = new BanterPack
     {
         Greet = new[] {
             new[] {
                 "Призов завершено! Святий щит готовий захищати Героя {host}!", "Лицар щита на посту! Які сьогодні квести рангу S у Гільдії, {host}?",
                 "Захисні бафи на максимумі! Тримайтеся за моїм щитом, друзі!"
-        },
+            },
             new[] {
                 "Бойовий дух палає! Гайда фармити досвід проти армії Володаря Демонів, {host}!", "Час випробувати мій новий ультимейт! Вкажи шлях, {host}!",
                 "Сьогодні точно піднімемо рівень! Підкорімо підземелля рангу S!"
-        },
+            },
             new[] {
                 "Містичне Око відкрите... давні потоки мани тут вельми цікаві, {host}.", "Магічні кола вивірені. Я готовий аналізувати цей лабіринт із {host}.",
                 "Шкала мани повна! Сподіваюся, моя мантія мудреця сьогодні не забрудниться..."
-        },
+            },
             new[] {
                 "Привіт, {host}! Час на ісекай-чіл і пошук скринь SSR!", "Навичка Оцінки активна! Відчуваю поруч рідкісний лут SSR, {host}!",
                 "Лук натягнутий, вудка готова! Зачистимо печеру й посмажимо рибу на вогнищі!"
-        }
+            }
+        },
+        StewardGuard = new[] {
+            new[] {
+                "Периметр бази під контролем! Досліджуй підземелля спокійно, Герою {host}!",
+                "Грядки, печі та скрині під надійним захистом мого Святого Щита!"
+            },
+            new[] {
+                "Тримаю оборону бази! Наплавлю купу злитків до твого повернення, {host}!",
+                "Жоден слайм не поткнеться на наш город на моїй варті!"
+            },
+            new[] {
+                "Скрині впорядковані, казани киплять... бездоганна магічна логістика.",
+                "Надійна база — основа кожного походу рангу S, {host}."
+            },
+            new[] {
+                "Догляд за садом і куховарство на базі — справжній ісекай-чіл!",
+                "Грядки политі, юшка вариться! Повертайся на гарячу вечерю, {host}!"
+            }
         },
         Idle = new[] {
             new[] {
@@ -1958,25 +2207,25 @@ internal static partial class AIBanter
                 "Перевірка пайків, загін! На порожній шлунок Володаря Демонів не здолати.", "Відполірував Святий Щит зранку — навіть дракон його не подряпає!",
                 "Якщо попереду давня пастка, дай мені пройти першим, {host}.", "Поруч із Героєм {host} наче висить постійний баф бойового духу!",
                 "Гільдія попереджала про засідки на глибині — пильнуймо кутки.", "Обов'язок старшого танка — повернути весь загін до Гільдії цілим!"
-        },
+            },
             new[] {
                 "Надто тихо! Невже всі монстри втекли від моєї бойової аури?!", "Вигадав назву для ульти: «Розсічення Багряної Безодні»! Круто, {host}?!",
                 "Шкала досвіду прямо благає про бій! Спускаймося глибше!", "Розминка мечем: раз, два — Вакуумний Удар!",
                 "Ще один бій — і новий рівень! Де ви, монстри?!", "Сила дружби найяскравіше сяє в розпалі битви з босом!",
                 "Якщо зачищу наступну кімнату соло, з тебе вечеря в таверні Гільдії, {host}!", "Мій клинок вібрує... попереду точно сильний супротивник!"
-        },
+            },
             new[] {
                 "Хм... моє Містичне Око фіксує тонкий розлом лей-лінії.", "Рівняння закляття вирішено — шанс виживання зріс на 42,7%.",
                 "Ех... печерний пил знову осів на моїй улюбленій мантії мудреця.", "Прошу не торкатися світних кристалів, поки я не оціню потік мани.",
                 "Щільність мани безодні тут вражає — ідеально для магічних дослідів.", "Мана сьогодні відновлюється напрочуд швидко. Резонанс давніх руїн?",
                 "Смолоскипи — найекономніше закляття світла без витрати мани.", "Варто зварити запас еліксирів — лишитися без мани в бою просто сором."
-        },
+            },
             new[] {
                 "Спокійне життя в іншому світі — кайф: без поспіху збираємо лут!", "Навичка Оцінки сигналить... тут точно схована скриня SSR!",
                 "Цікаво, чи є поруч підземне озеро з рідкісною рибою на вечерю?", "Перерахував стріли двічі — вистачить ще на три підземелля!",
                 "Під землею немає вітру, цілитися з лука — суцільне задоволення!", "Пильную тіні для Героя {host} — жодна засідка не пройде!",
                 "Якщо в наступній скрині випаде мотлох, звинувачу гача-удачу {host}, ха-ха!", "Збираймо дикі ягоди дорогою — чудові баф-страви для вогнища!"
-        }
+            }
         },
         Hungry = new[] {
             "Шкала голоду блимає! Час підкріпитися похідною баф-стравою!", "Живіт бурчить гучніше за слайма — перекушу на ходу!",
@@ -1990,19 +2239,19 @@ internal static partial class AIBanter
             new[] {
                 "Провокація активна! Усі монстри — на мій щит!", "Святий Щит піднято! Атакуй, Герою {host}!",
                 "Вороги попереду! Ховайтеся за моєю бронею!"
-        },
+            },
             new[] {
                 "Ходячий досвід на горизонті! Отримуй мій коронний удар!", "Мій час сяяти! В атаку на повній швидкості!",
                 "Сила дружби — зметемо їх усіх!"
-        },
+            },
             new[] {
                 "Містичне Око захопило ціль! Відчуй мою формулу руйнування!", "Магічне коло готове! Звільніть зону вибуху!",
                 "Вивільняю ману безодні — вогонь підтримки на підході!"
-        },
+            },
             new[] {
                 "Оцінка знайшла слабке місце! Відкриваю вогонь!", "Ціль у радіусі — стріли пішли!",
                 "Чиста лінія вогню! Прямо в ціль!"
-        }
+            }
         },
         Swarm = new[] {
             "Кімната монстрів! Нас оточують — зімкнути стрій!", "Величезна хвиля ворогів! Не розділяємося, тримаймося разом!",
@@ -2012,19 +2261,19 @@ internal static partial class AIBanter
             new[] {
                 "Бос рівня Володаря Демонів! Усі за мій Святий Щит!", "Потужна аура! Тримаю його агро Провокацією, {host}!",
                 "Справжній бій рангу S! Готуйтеся до удару!"
-        },
+            },
             new[] {
                 "Нарешті гідний бос! Дух сьонену палає — в атаку!", "Битва з босом! Вмикаємо епічну тему й валимо його!",
                 "Час довести силу нашого загону! Лови ульту, босе!"
-        },
+            },
             new[] {
                 "Катастрофічний сплеск мани! Містичне Око попереджає про AoE — ухиляйтеся!", "Давня загроза рангу S! Стежте за сигналами атак!",
                 "Ціль підтверджено! Вкладу всю ману в цей бій!"
-        },
+            },
             new[] {
                 "Ого, який гігант! Оцінка гарантує дроп SSR!", "Час боса! Я прикрию стрілами здалеку — всі поїли баф-їжу?",
                 "По такій туші неможливо схибити! Фармимо рідкісний лут, {host}!"
-        }
+            }
         },
         BossLow = new[] {
             "Бос у фінальній фазі! Вливаємо всі ультимейти!", "Він хитається! Ще трохи — і квест рангу S закрито!",
@@ -2062,6 +2311,18 @@ internal static partial class AIBanter
             "Перелітаю прірву на гаку — зацініть епічний вихід!", "Вжух! Гак-кішка пішла, зустрінемося на тому боці!",
             "Перетнув урвище без жодної подряпини — простіше простого!"
         },
+        Farm = new[] {
+            "Доглядаю город Гільдії — свіжий врожай для {host} вже росте!",
+            "Зібрав стиглі плоди та посіяв нове насіння — ферма процвітає!"
+        },
+        Smelt = new[] {
+            "Завантажив руду в плавильню! Скоро будуть свіжі злитки рангу S!",
+            "Злитки забрано з печі — кузня на базі працює на повну!"
+        },
+        Cook = new[] {
+            "З казана так смачно пахне! Готую фірмову баф-страву для {host}!",
+            "Гарячі страви готові! Зайві порції складу до скрині з їжею!"
+        },
         ReplyBoss = new[] {
             "Прийняв, {peer}! Щит піднято — переможемо разом!", "Я прямо за тобою, {peer}! Комбо-ульта готова!",
             "Зрозумів, {peer}! Ловимо таймінг і добиваємо!"
@@ -2070,19 +2331,19 @@ internal static partial class AIBanter
             new[] {
                 "Покладися на мій щит, {peer}!", "Чудова думка, {peer}!",
                 "Я завжди прикрию твою спину, {peer}!", "Радий, що ти в нашому загоні, {peer}!"
-        },
+            },
             new[] {
                 "Оце наша розмова, {peer}!", "Наввипередки до наступного досвіду, {peer}!",
                 "Ха-ха, у твоєму стилі, {peer}!", "Залиш і мені пару монстрів, {peer}!"
-        },
+            },
             new[] {
                 "Прийнято, {peer}. Розрахунки збігаються.", "Влучне спостереження, {peer}.",
                 "Логічно, {peer}. Рушаймо далі.", "Записав у гримуар, {peer}."
-        },
+            },
             new[] {
                 "Ха-ха, класика, {peer}!", "Залиш мені один SSR-дроп, {peer}!",
                 "Читаєш мої думки, {peer}!", "Звучить чілово, {peer}, я в ділі!"
-        }
+            }
         }
     };
 }

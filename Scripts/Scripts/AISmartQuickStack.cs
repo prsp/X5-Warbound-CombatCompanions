@@ -5,6 +5,9 @@
 //   * One-way deposit only (AI backpack -> Chest). Skips any chest the host currently has open.
 //   * 8-layer keep filter (Manual Slot Lock, weapons/tools, gear/unstackable, potions/heals, cooked food,
 //     emergency food fallback (at least 1 stack kept if no cooked food), torches/light sources, ammo/explosives).
+//   * Base Steward Chef & Homestead mode: keeps a personal reserve of 3 cooked meals (if none on hotbar), deposits surplus
+//     cooked dishes into matching or general kitchen chests, holds crop seeds for tilled plots (while depositing surplus
+//     wood-root seeds from woodcutting), and holds raw cooking ingredients when PendingCook is active.
 //   * Simulated chest capacity planner prevents 9999-stack overflow and ground drops, even across Quick Stack All.
 //   * Calls AICombatCommander.InvalidateDurabilityLock on every AI slot that moves.
 //   * Pure ECS + public Inventory.Create API (0 reflection, 0 Harmony).
@@ -21,6 +24,7 @@ internal static class AISmartQuickStack
 {
     public const float ChestRadius = 10f;
     private const int DefaultMaxStack = 9999;
+    private const int StewardPersonalCookedReserve = 3;
     private const int HostSafeReserveStart = 27;
     private const int HostSafeReserveEnd = 30;
     private const string LockPrefPrefix = "CombatCompanions_LockedSlots_";
@@ -92,10 +96,19 @@ internal static class AISmartQuickStack
     private sealed class SimChest
     {
         public Entity Entity;
+        public float3 Pos;
         public float Dist;
         public int Start;
         public int End;
         public SimSlot[] Slots;
+        public bool HasCookedFood;
+
+        public bool HasEmptySlot()
+        {
+            for (int i = 0; i < Slots.Length; i++)
+                if (Slots[i].Id == ObjectID.None) return true;
+            return false;
+        }
 
         public bool ContainsKey(ObjectID id, int variation)
         {
@@ -103,9 +116,21 @@ internal static class AISmartQuickStack
                 if (Slots[i].Id == id && Slots[i].Variation == variation) return true;
             return false;
         }
+
+        public bool HasRoomFor(ObjectID id, int variation)
+        {
+            if (!ContainsKey(id, variation)) return false;
+            for (int i = 0; i < Slots.Length; i++)
+            {
+                var cs = Slots[i];
+                if (cs.Id == id && cs.Variation == variation && cs.Amount < cs.MaxStack) return true;
+                if (cs.Id == ObjectID.None) return true;
+            }
+            return false;
+        }
     }
 
-    private static Entity GetHostOpenChestEntity()
+    internal static Entity GetHostOpenChestEntity()
     {
         try
         {
@@ -116,11 +141,11 @@ internal static class AISmartQuickStack
         return Entity.Null;
     }
 
-    private static List<SimChest> CollectNearbyChests(World server, float3 center, Entity host, Entity openChest)
+    private static List<SimChest> CollectNearbyChests(World server, float3 center, float radius, Entity host, Entity openChest)
     {
         var list = new List<SimChest>();
         var em = server.EntityManager;
-        float r2 = ChestRadius * ChestRadius;
+        float r2 = radius * radius;
 
         using (var q = em.CreateEntityQuery(
             ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(),
@@ -154,6 +179,7 @@ internal static class AISmartQuickStack
                 var sim = new SimChest
                 {
                     Entity = e,
+                    Pos = pos,
                     Dist = math.sqrt(d2),
                     Start = start,
                     End = end,
@@ -167,6 +193,7 @@ internal static class AISmartQuickStack
                     {
                         var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
                         if (info != null && !info.isStackable) max = 1;
+                        if (info != null && IsCookedFoodItem(server, od, od.objectID.ToString(), info.objectType)) sim.HasCookedFood = true;
                     }
                     sim.Slots[s - start] = new SimSlot
                     {
@@ -192,6 +219,18 @@ internal static class AISmartQuickStack
         return false;
     }
 
+    // Tree/wood root seeds (RootSeed, CoralWoodSeed, GleamWoodSeed) are NOT planted on vegetable plots by Steward Farm;
+    // allow depositing surplus wood-root seeds into matching base chests after Safe Wood Harvest.
+    internal static bool IsWoodRootSeed(ObjectID id)
+    {
+        if (id == ObjectID.None) return false;
+        string s = id.ToString();
+        return ContainsAnyIgnoreCase(s, "RootSeed", "WoodSeed");
+    }
+
+    private static bool IsCropSeedToKeep(World server, ObjectID id) =>
+        AIFarm.IsSeed(server, id) && !IsWoodRootSeed(id);
+
     private static bool IsTorchOrLight(string idName, string typeName) =>
         ContainsAnyIgnoreCase(idName, "Torch", "Campfire", "Lantern", "Brazier", "Lamp")
         || ContainsAnyIgnoreCase(typeName, "Lantern");
@@ -205,12 +244,23 @@ internal static class AISmartQuickStack
         || ContainsAnyIgnoreCase(idName, "Potion", "Elixir", "Healing", "Antidote", "Bandage")
         || ContainsAnyIgnoreCase(typeName, "Potion");
 
-    private static bool IsCookedFood(string idName, ObjectType ot) =>
-        ot == ObjectType.Eatable && (idName.StartsWith("Cooked", StringComparison.OrdinalIgnoreCase)
-            || ContainsAnyIgnoreCase(idName, "Dish", "Soup", "Stew", "Pudding", "Smoothie", "Roast", "Cheese", "Wrap", "Salad", "Cake", "Pie", "Bento", "Bread", "Sushi"));
+    private static bool IsCookedFoodItem(World server, ObjectDataCD od, string idName, ObjectType ot) =>
+        AICook.IsCookedFood(server, od.objectID, od.variation)
+        || (ot == ObjectType.Eatable && (idName.StartsWith("Cooked", StringComparison.OrdinalIgnoreCase)
+            || ContainsAnyIgnoreCase(idName, "Dish", "Soup", "Stew", "Pudding", "Smoothie", "Roast", "Cheese", "Wrap", "Salad", "Cake", "Pie", "Bento", "Bread", "Sushi")));
 
-    private static bool IsProtectedItem(string memberId, int slot, ObjectDataCD od, HashSet<(ObjectID, int)> healingSet, int emergencyFoodSlot, out ObjectInfo info)
+    private static bool IsProtectedItem(
+        World server,
+        string memberId,
+        int slot,
+        ObjectDataCD od,
+        HashSet<(ObjectID, int)> healingSet,
+        int emergencyFoodSlot,
+        bool allowSurplusCookedDeposit,
+        out bool isCookedMeal,
+        out ObjectInfo info)
     {
+        isCookedMeal = false;
         info = null;
         // Layer 1: Manual Slot Lock
         if (IsSlotLocked(memberId, slot)) return true;
@@ -234,9 +284,13 @@ internal static class AISmartQuickStack
         if (IsPotionOrHeal(idName, typeName, healingSet, od.objectID, od.variation))
             return true;
 
-        // Layer 5: Cooked food
-        if (IsCookedFood(idName, info.objectType))
-            return true;
+        // Layer 5: Cooked food (100% protected for adventure party; Steward Chef keeps personal reserve and deposits surplus!)
+        if (IsCookedFoodItem(server, od, idName, info.objectType))
+        {
+            isCookedMeal = true;
+            if (!allowSurplusCookedDeposit)
+                return true;
+        }
 
         // Layer 6: Emergency raw edible food fallback (keep 1 biggest stack if no cooked food on companion)
         if (slot == emergencyFoodSlot)
@@ -253,6 +307,148 @@ internal static class AISmartQuickStack
         return false;
     }
 
+    private static void ScanFoodState(
+        World server,
+        DynamicBuffer<ContainedObjectsBuffer> buf,
+        int mainEnd,
+        out int emergencyFoodSlot,
+        out bool hasHotbarCooked,
+        out int personalBagCookedSlot)
+    {
+        bool hasAnyCooked = false;
+        hasHotbarCooked = false;
+        personalBagCookedSlot = -1;
+        int bestBagCookedAmt = -1;
+        emergencyFoodSlot = -1;
+        int emergencyFoodAmount = -1;
+
+        for (int s = 0; s < mainEnd; s++)
+        {
+            var od = buf[s].objectData;
+            if (od.objectID == ObjectID.None || od.amount <= 0) continue;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info == null || info.objectType != ObjectType.Eatable) continue;
+
+            if (IsCookedFoodItem(server, od, od.objectID.ToString(), info.objectType))
+            {
+                hasAnyCooked = true;
+                if (s < 10)
+                    hasHotbarCooked = true;
+                else if (od.amount > bestBagCookedAmt)
+                {
+                    bestBagCookedAmt = od.amount;
+                    personalBagCookedSlot = s;
+                }
+                continue;
+            }
+
+            if (!AICombatArms.Hurts(server, od.objectID, od.variation) && od.amount > emergencyFoodAmount)
+            {
+                emergencyFoodAmount = od.amount;
+                emergencyFoodSlot = s;
+            }
+        }
+        if (hasAnyCooked) emergencyFoodSlot = -1;
+    }
+
+    // Read-only probe for Base Steward Mode: checks if the steward carries unprotected items to deposit
+    // and finds the closest matching chest inside baseRadius.
+    internal static bool TryFindMatchingBaseChest(
+        World server,
+        AIAgent agent,
+        Entity companion,
+        float3 baseCenter,
+        float baseRadius,
+        bool keepSeedsInBag,
+        bool keepCookingIngredients,
+        out Entity bestChestEntity,
+        out int2 bestChestTile,
+        out float distFromCompanion,
+        out int unprotectedSlots,
+        out int totalBaseChests)
+    {
+        bestChestEntity = Entity.Null;
+        bestChestTile = default;
+        distFromCompanion = float.MaxValue;
+        unprotectedSlots = 0;
+        totalBaseChests = 0;
+
+        if (server == null || !server.IsCreated || agent == null || companion == Entity.Null) return false;
+        Entity host = AIBody.HostEntity(server);
+        if (companion == host || !AIPlayerSpikeMod.IsAiPlayer(companion)) return false;
+
+        var em = server.EntityManager;
+        if (!em.Exists(companion) || !em.HasBuffer<ContainedObjectsBuffer>(companion) || !em.HasComponent<LocalTransform>(companion))
+            return false;
+
+        var chests = CollectNearbyChests(server, baseCenter, baseRadius, host, GetHostOpenChestEntity());
+        totalBaseChests = chests.Count;
+
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(companion, true);
+        int mainEnd = math.min(AIBody.MainEnd(em, companion, buf.Length), buf.Length);
+        if (mainEnd <= 10) return false;
+
+        var healingSet = new HashSet<(ObjectID, int)>();
+        try
+        {
+            foreach (var h in AIItems.HealingInInventory(server, companion))
+                healingSet.Add((h.id, h.variation));
+        }
+        catch { }
+
+        ScanFoodState(server, buf, mainEnd, out int emergencyFoodSlot, out bool hasHotbarCooked, out int personalBagCookedSlot);
+        float2 mePos = em.GetComponentData<LocalTransform>(companion).Position.xz;
+
+        for (int slot = 10; slot < mainEnd; slot++)
+        {
+            var od = buf[slot].objectData;
+            if (od.objectID == ObjectID.None || od.amount <= 0) continue;
+            if (IsProtectedItem(server, agent.Id, slot, od, healingSet, emergencyFoodSlot, allowSurplusCookedDeposit: true, out bool isCookedMeal, out _))
+                continue;
+            if (keepSeedsInBag && IsCropSeedToKeep(server, od.objectID)) continue;
+            if (keepCookingIngredients && AICook.IsIngredient(server, od.objectID)) continue;
+
+            int depositAmt = od.amount;
+            if (isCookedMeal && !hasHotbarCooked && slot == personalBagCookedSlot)
+            {
+                depositAmt = od.amount - StewardPersonalCookedReserve;
+                if (depositAmt <= 0) continue;
+            }
+
+            unprotectedSlots++;
+            bool exactFound = false;
+            for (int ci = 0; ci < chests.Count; ci++)
+            {
+                var c = chests[ci];
+                if (!c.HasRoomFor(od.objectID, od.variation)) continue;
+                float d = math.distance(mePos, c.Pos.xz);
+                if (d < distFromCompanion)
+                {
+                    distFromCompanion = d;
+                    bestChestEntity = c.Entity;
+                    bestChestTile = AIBody.TileOf(c.Pos);
+                    exactFound = true;
+                }
+            }
+            if (!exactFound && isCookedMeal)
+            {
+                for (int ci = 0; ci < chests.Count; ci++)
+                {
+                    var c = chests[ci];
+                    if (!(c.HasCookedFood && c.HasEmptySlot())) continue;
+                    float d = math.distance(mePos, c.Pos.xz);
+                    if (d < distFromCompanion)
+                    {
+                        distFromCompanion = d;
+                        bestChestEntity = c.Entity;
+                        bestChestTile = AIBody.TileOf(c.Pos);
+                    }
+                }
+            }
+        }
+        return bestChestEntity != Entity.Null;
+    }
+
     private struct DepositResult
     {
         public int SlotsMoved;
@@ -261,7 +457,15 @@ internal static class AISmartQuickStack
         public HashSet<Entity> TouchedChests;
     }
 
-    private static DepositResult RunForCompanion(World server, AIAgent agent, Entity companion, Entity host, List<SimChest> chests)
+    private static DepositResult RunForCompanion(
+        World server,
+        AIAgent agent,
+        Entity companion,
+        Entity host,
+        List<SimChest> chests,
+        bool keepSeeds = false,
+        bool stewardMode = false,
+        bool keepCookingIngredients = false)
     {
         var res = new DepositResult { TouchedChests = new HashSet<Entity>() };
         if (agent == null || companion == Entity.Null || companion == host) return res;
@@ -280,25 +484,7 @@ internal static class AISmartQuickStack
         }
         catch { }
 
-        // Check if companion already carries any cooked food (anywhere in 0..mainEnd-1).
-        bool hasCookedFood = false;
-        int emergencyFoodSlot = -1;
-        int emergencyFoodAmount = -1;
-        for (int s = 0; s < mainEnd; s++)
-        {
-            var od = buf[s].objectData;
-            if (od.objectID == ObjectID.None) continue;
-            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
-            if (info == null || info.objectType != ObjectType.Eatable) continue;
-            string idName = od.objectID.ToString();
-            if (IsCookedFood(idName, info.objectType)) { hasCookedFood = true; break; }
-            if (!AICombatArms.Hurts(server, od.objectID, od.variation) && od.amount > emergencyFoodAmount)
-            {
-                emergencyFoodAmount = od.amount;
-                emergencyFoodSlot = s;
-            }
-        }
-        if (hasCookedFood) emergencyFoodSlot = -1;
+        ScanFoodState(server, buf, mainEnd, out int emergencyFoodSlot, out bool hasHotbarCooked, out int personalBagCookedSlot);
 
         float3 pos = em.HasComponent<LocalTransform>(companion) ? em.GetComponentData<LocalTransform>(companion).Position : float3.zero;
         bool isHostEntity = companion == host;
@@ -311,13 +497,25 @@ internal static class AISmartQuickStack
             var od = buf[slot].objectData;
             if (od.objectID == ObjectID.None || od.amount <= 0) continue;
 
-            if (IsProtectedItem(agent.Id, slot, od, healingSet, emergencyFoodSlot, out _))
+            if (IsProtectedItem(server, agent.Id, slot, od, healingSet, emergencyFoodSlot, allowSurplusCookedDeposit: stewardMode, out bool isCookedMeal, out _)
+                || (keepSeeds && IsCropSeedToKeep(server, od.objectID))
+                || (keepCookingIngredients && AICook.IsIngredient(server, od.objectID)))
             {
                 res.KeptProtected++;
                 continue;
             }
 
             int remaining = od.amount;
+            if (stewardMode && isCookedMeal && !hasHotbarCooked && slot == personalBagCookedSlot)
+            {
+                remaining = od.amount - StewardPersonalCookedReserve;
+                if (remaining <= 0)
+                {
+                    res.KeptProtected++;
+                    continue;
+                }
+            }
+
             bool slotTouched = false;
             int movedFromSlot = 0;
 
@@ -366,6 +564,34 @@ internal static class AISmartQuickStack
                 }
             }
 
+            // Kitchen Chest fallback: deposit newly cooked recipes into any base chest that already holds cooked food!
+            if (stewardMode && isCookedMeal && remaining > 0)
+            {
+                for (int ci = 0; ci < chests.Count && remaining > 0; ci++)
+                {
+                    var chest = chests[ci];
+                    if (!chest.HasCookedFood || chest.ContainsKey(od.objectID, od.variation)) continue;
+                    for (int si = 0; si < chest.Slots.Length && remaining > 0; si++)
+                    {
+                        var cs = chest.Slots[si];
+                        if (cs.Id != ObjectID.None) continue;
+                        int take = math.min(remaining, DefaultMaxStack);
+                        int targetSlot = chest.Start + si;
+                        if (AICraft.QueueInventoryChange(server, companion, Create.MoveOrDropAmount(companion, slot, chest.Entity, targetSlot, chest.End, take, pos)))
+                        {
+                            cs.Id = od.objectID;
+                            cs.Variation = od.variation;
+                            cs.Amount = take;
+                            cs.MaxStack = DefaultMaxStack;
+                            remaining -= take;
+                            movedFromSlot += take;
+                            slotTouched = true;
+                            res.TouchedChests.Add(chest.Entity);
+                        }
+                    }
+                }
+            }
+
             if (slotTouched)
             {
                 AICombatCommander.InvalidateDurabilityLock(companion, slot);
@@ -374,6 +600,28 @@ internal static class AISmartQuickStack
             }
         }
         return res;
+    }
+
+    internal static int QuickStackSteward(World server, AIAgent agent, bool keepSeedsInBag, bool keepCookingIngredients)
+    {
+        if (server == null || !server.IsCreated || agent == null) return 0;
+        Entity host = AIBody.HostEntity(server);
+        Entity companion = AIPlayerSpikeMod.ServerPlayerOf(agent);
+        if (companion == Entity.Null || companion == host || !server.EntityManager.Exists(companion)) return 0;
+
+        float3 center = server.EntityManager.HasComponent<LocalTransform>(companion)
+            ? server.EntityManager.GetComponentData<LocalTransform>(companion).Position
+            : float3.zero;
+        var chests = CollectNearbyChests(server, center, ChestRadius, host, GetHostOpenChestEntity());
+        if (chests.Count == 0) return 0;
+
+        var r = RunForCompanion(server, agent, companion, host, chests, keepSeedsInBag, stewardMode: true, keepCookingIngredients: keepCookingIngredients);
+        if (r.SlotsMoved > 0)
+        {
+            AIPlayerSpikeMod.Log($"QUICKSTACK-STEWARD [{agent.Name}]: deposited {r.SlotsMoved} slots ({r.ItemsMoved} items) into {r.TouchedChests.Count} chest(s).");
+            AIBanter.NotifyQuickStackDone(agent, r.SlotsMoved);
+        }
+        return r.SlotsMoved;
     }
 
     internal static string QuickStackOne(World server, AIAgent agent)
@@ -387,7 +635,7 @@ internal static class AISmartQuickStack
         float3 center = server.EntityManager.HasComponent<LocalTransform>(companion)
             ? server.EntityManager.GetComponentData<LocalTransform>(companion).Position
             : float3.zero;
-        var chests = CollectNearbyChests(server, center, host, GetHostOpenChestEntity());
+        var chests = CollectNearbyChests(server, center, ChestRadius, host, GetHostOpenChestEntity());
         if (chests.Count == 0)
         {
             AIPlayerSpikeMod.Log($"QUICKSTACK-SMART [{agent.Name}]: deposited 0 slots (0 items) into 0 chest(s); no chests within {ChestRadius:F0} tiles.");
@@ -409,7 +657,7 @@ internal static class AISmartQuickStack
         float3 center = server.EntityManager.HasComponent<LocalTransform>(host)
             ? server.EntityManager.GetComponentData<LocalTransform>(host).Position
             : float3.zero;
-        var chests = CollectNearbyChests(server, center, host, GetHostOpenChestEntity());
+        var chests = CollectNearbyChests(server, center, ChestRadius, host, GetHostOpenChestEntity());
         if (chests.Count == 0)
         {
             AIPlayerSpikeMod.Log($"QUICKSTACK-SMART [All]: deposited 0 slots (0 items) into 0 chest(s); no chests within {ChestRadius:F0} tiles.");

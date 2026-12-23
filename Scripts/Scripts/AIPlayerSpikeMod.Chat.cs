@@ -18,6 +18,30 @@ using UnityEngine;
 
 public partial class AIPlayerSpikeMod
 {
+    internal static void SetStewardFromUi(World server, AIAgent a, bool steward)
+    {
+        if (a == null) return;
+        if (steward)
+        {
+            AIBaseSteward.SaveStewardForWorld(a, true);
+            if (!IsActive(a))
+            {
+                SpawnFromUi(a);
+                return;
+            }
+            if (IsJoined(a))
+            {
+                using (AIAgent.Enter(a))
+                {
+                    AICombatCommander.SetBaseSteward(server, _serverPlayer, teleportToBase: true);
+                }
+            }
+        }
+        else
+        {
+            AICombatCommander.ReturnStewardToParty(server, a);
+        }
+    }
 
     // ---------------------------------------------------------------- per-world on/off (host chat command)
 
@@ -111,8 +135,8 @@ public partial class AIPlayerSpikeMod
         int order = 0;
         foreach (var a in targets)
         {
-            // with "all", commands other than on/off go only to characters that are in the world
-            if (all && !onOff && !IsJoined(a)) continue;
+            // with "all", commands other than on/off/steward go only to characters that are in the world
+            if (all && !onOff && arg != "steward" && !IsJoined(a)) continue;
             using (AIAgent.Enter(a))
             {
                 try { Dispatch(server, arg, parts, order++); }
@@ -204,12 +228,12 @@ public partial class AIPlayerSpikeMod
             return;
         }
         // a held member can always be released (hold off), also after the switch file is gone (검수 F2)
-        // Host assistant commands (mine/forage/food/fish/fishing/hud/recall) are never test-only, with or without testcmds.on
-        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "chat" || arg == "banter" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks";
+        // Host assistant commands (mine/forage/food/fish/fishing/hud/recall/steward) are never test-only, with or without testcmds.on
+        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "chat" || arg == "banter" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks" || arg == "steward";
         if (!hostAssistCmd && AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn && !(arg == "hold" && AIAgent.Cur.Hold))
         {
             Log($"chat command '/ai {arg}' refused: test-only commands are off (switch file {AIBody.TestSwitchPath} not present)");
-            Reply($"'/ai {arg}' is a test-only command and is disabled. Commands: /ai on|off|fight|stop|recall|status");
+            Reply($"'/ai {arg}' is a test-only command and is disabled. Commands: /ai on|off|fight|stop|steward|recall|status");
             return;
         }
         switch (arg)
@@ -230,8 +254,44 @@ public partial class AIPlayerSpikeMod
             case "tp":
                 if (order > 0) break;
                 int recalled = AICombatCommander.RecallAll(server);
-                Reply(recalled > 0 ? $"Recalling {recalled} companion(s) to your position." : "No online companions to recall.");
+                Reply(recalled > 0 ? $"Recalling {recalled} companion(s) to your position." : "No online party companions to recall.");
                 break;
+            case "steward":
+            {
+                string sArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                if (sArg == "pin" || sArg == "here")
+                {
+                    if (order > 0) break;
+                    if (AIBody.TryHostPosition(server, out float3 hp))
+                    {
+                        int2 ht = AIBody.TileOf(hp);
+                        AIBaseSteward.SetBasePin(server, ht.x, ht.y);
+                        Reply($"Base Steward anchor pinned at ({ht.x}, {ht.y}).");
+                    }
+                    break;
+                }
+                if (sArg == "core" || sArg == "reset")
+                {
+                    if (order > 0) break;
+                    AIBaseSteward.ResetBasePinToCore(server);
+                    Reply("Base Steward anchor reset to Core (0, 0).");
+                    break;
+                }
+                if (sArg == "16" || sArg == "24" || sArg == "32")
+                {
+                    if (order > 0) break;
+                    int nr = int.Parse(sArg);
+                    AIBaseSteward.SetBaseRadius(nr);
+                    Reply($"Base Steward radius set to {nr} tiles.");
+                    break;
+                }
+                bool nextSteward = sArg == "on" ? true : sArg == "off" ? false : !AICombatCommander.IsBaseSteward(AIAgent.Cur);
+                SetStewardFromUi(server, AIAgent.Cur, nextSteward);
+                Reply(nextSteward
+                    ? $"{AIAgent.Cur.DisplayName}: Base Steward ON (staying at base, tending crops/furnaces/chests)."
+                    : $"{AIAgent.Cur.DisplayName}: Returned to party (CombatAssist).");
+                break;
+            }
             case "fight":
             case "follow":
             case "combat":
@@ -239,7 +299,10 @@ public partial class AIPlayerSpikeMod
                 if (_stage != Stage.Walking || _serverPlayer == Entity.Null) Reply($"{AiName} is not in the world yet ({StageText()}).");
                 else
                 {
-                    AICombatCommander.SetCombatAssist(server, _serverPlayer);
+                    if (AICombatCommander.IsBaseSteward(AIAgent.Cur))
+                        AICombatCommander.ReturnStewardToParty(server, AIAgent.Cur);
+                    else
+                        AICombatCommander.SetCombatAssist(server, _serverPlayer);
                     Reply($"{AiName}: CombatAssist mode ON (following you & fighting enemies).");
                 }
                 break;
@@ -329,6 +392,8 @@ public partial class AIPlayerSpikeMod
                 if (_stage != Stage.Walking || _serverPlayer == Entity.Null) Reply($"{AiName} is not in the world yet ({StageText()}).");
                 else
                 {
+                    // Keep Base Stewards working at base unless explicitly addressed or turned off via /ai steward off
+                    if (parts.Length == 2 && AICombatCommander.IsBaseSteward(AIAgent.Cur)) break;
                     AICombatCommander.SetIdle();
                     Reply($"{AiName}: Stopped (Idle). Use /ai fight to resume.");
                 }
@@ -440,7 +505,7 @@ public partial class AIPlayerSpikeMod
                     }
                     break;
                 }
-                Reply("Combat Companions: /ai [tank|fighter|mage|ranger|all] on|off|fight|stop|recall|status");
+                Reply("Combat Companions: /ai [tank|fighter|mage|ranger|all] on|off|fight|stop|steward|recall|status");
                 break;
         }
     }
@@ -472,7 +537,7 @@ public partial class AIPlayerSpikeMod
     private static string StatusText()
     {
         bool on = AIWorldSettings.Members(WorldId).Contains(AIAgent.Cur.Id);
-        return $"AI {AiName}({AIAgent.Cur.Id}): {(on ? "ON" : "OFF")} · {StageText()}{(_stage == Stage.Walking ? " · Goal: " + AIBrain.Goal.Text : "")}{(AIAgent.Cur.Hold ? " · Hold ON: /ai " + AIAgent.Cur.Id + " hold off" : "")}{(AITestControl.UpperOff ? " · Upper LLM OFF (test): /ai upper on" : "")} · Cmd: /ai {AIAgent.Cur.Id} on|off|fight|stop|status";
+        return $"AI {AiName}({AIAgent.Cur.Id}): {(on ? "ON" : "OFF")} · {StageText()}{(_stage == Stage.Walking ? " · Goal: " + AIBrain.Goal.Text : "")}{(AIAgent.Cur.Hold ? " · Hold ON: /ai " + AIAgent.Cur.Id + " hold off" : "")}{(AITestControl.UpperOff ? " · Upper LLM OFF (test): /ai upper on" : "")} · Cmd: /ai {AIAgent.Cur.Id} on|off|fight|stop|steward|status";
     }
 
     private static string StatusAll()
@@ -484,7 +549,7 @@ public partial class AIPlayerSpikeMod
                 bool on = AIWorldSettings.Members(WorldId).Contains(a.Id);
                 l.Add($"{a.Name} {(on ? "ON" : "OFF")}/{StageText()}{(_stage == Stage.Walking ? "/" + AIBrain.Goal.Text : "")}{(a.Hold ? "/HOLD" : "")}");
             }
-        return "AI: " + string.Join(" · ", l) + (AITestControl.UpperOff ? " · Upper LLM OFF (test)" : "") + " · Cmd: /ai <member|all> on|off|fight|stop|status";
+        return "AI: " + string.Join(" · ", l) + (AITestControl.UpperOff ? " · Upper LLM OFF (test)" : "") + " · Cmd: /ai <member|all> on|off|fight|stop|steward|status";
     }
     // Dedicated banter chat line (always shows [speaker.DisplayName] + records overhead speech bubble).
     internal static void SendBanterLine(AIAgent speaker, string text)

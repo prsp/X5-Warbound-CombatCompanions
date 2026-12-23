@@ -15,7 +15,7 @@ MonoBehaviour:
   metadata:
     guid: 7f3c91a4b2e84d6fa0c58e2193d47b10
     name: CombatCompanions
-    version: 2.0.0
+    version: 2.5.0
     displayName: "X5 Warbound \u2013 Friendly AI Players"
     skipSafetyChecks: 0
     disableScripts: 0
@@ -1213,6 +1213,8 @@ MonoBehaviour:
       guid: 85fb97a92189207498e98808e2b0bf46
     - path: Scripts/Scripts/Scripts/AIBaseStock.cs
       guid: b11677b216bc45647bcb1a40757ddeac
+    - path: Scripts/Scripts/Scripts/AIBaseSteward.cs
+      guid: c4d5e6f7a8b94c0d8e1f2a3b4c5d6e7f
     - path: Scripts/Scripts/Scripts/AIBaseProbe.cs
       guid: 7fa021afd746b3f4ba499ee45f7bb4ed
     - path: Scripts/Scripts/Scripts/AIBasePlanPlace.Probe.cs
@@ -1251,8 +1253,6 @@ MonoBehaviour:
       guid: a1b2c3d4e5f64819b0c1d2e3f4a5b603
     - path: Scripts/Scripts/Scripts/AIBanter.Chatter.cs
       guid: b2c3d4e5f6a14820b1c2d3e4f5a6b704
-    - path: Scripts/Scripts/Scripts/Aibanter Chatter.cs
-      guid: e14656805b61ac14794f4532801562e3
     - path: Scripts/Scripts/Scripts/AIApproachRules.cs
       guid: 22ec4438bd1f1254c9f67265a4060b01
     - path: Scripts/Scripts/Scripts/AIApproach.cs
@@ -1276,7 +1276,7 @@ MonoBehaviour:
   buildLinux: 0
   assets:
   - path: Assets/CombatCompanions/description.txt
-    hash: A5BEC0EF8EB68EC7D1CF0F7ADB0D7E13218F854FAA1546D8F0825564C3DCB265:127f3c5adcf0273d507408d44aa8e1be
+    hash: 52552116EFBB9FCEBC7EF8E73319133E9179AE4E088FEA3EEFD8D5068CD2C683:3866bb0141d28914d0a0229c353eeadd
   - path: Assets/CombatCompanions/LICENSE
     hash: E790F57E7A1355B6C74A4FE81A14081A4C87CDD571386EFF9E72317F4BDB671B:47fb19e454d67bf988ac4ed51e653bf8
   lastBuildLinux: 0

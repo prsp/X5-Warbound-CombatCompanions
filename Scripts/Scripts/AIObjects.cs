@@ -167,7 +167,7 @@ public static class AIObjects
         using (var ents = q.ToEntityArray(Allocator.Temp))
             foreach (var e in ents)
             {
-                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e) || em.HasComponent<CritterCD>(e)) continue;
+                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e) || em.HasComponent<CritterCD>(e) || em.HasComponent<PetCD>(e) || em.HasComponent<MinionCD>(e) || em.HasComponent<CattleCD>(e)) continue;
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
                 if (!AIVision.CanSee(position, p.xz)) continue;
                 var od = em.GetComponentData<ObjectDataCD>(e);
@@ -190,7 +190,7 @@ public static class AIObjects
         using (var ents = q.ToEntityArray(Allocator.Temp))
             foreach (var e in ents)
             {
-                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e) || em.HasComponent<CritterCD>(e)) continue;
+                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e) || em.HasComponent<CritterCD>(e) || em.HasComponent<PetCD>(e) || em.HasComponent<MinionCD>(e) || em.HasComponent<CattleCD>(e)) continue;
                 if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
                 if (em.HasComponent<PseudoTileCD>(e) && em.GetComponentData<PseudoTileCD>(e).tileType.IsWalkableTile()) continue;
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
@@ -246,7 +246,7 @@ public static class AIObjects
             _blockedQuery = server.EntityManager.CreateEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly<Unity.Physics.PhysicsCollider>() },
-                None = new[] { ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<TileCD>() }
+                None = new[] { ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<TileCD>(), ComponentType.ReadOnly<PetCD>(), ComponentType.ReadOnly<MinionCD>(), ComponentType.ReadOnly<CattleCD>() }
             });
             _blockedQueryWorld = server;
         }

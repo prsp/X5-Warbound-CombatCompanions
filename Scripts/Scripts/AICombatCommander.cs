@@ -15,12 +15,14 @@ public static class AICombatCommander
     public enum CompanionMode
     {
         CombatAssist,   // Default: follow host + engage nearby enemies with full AICombat engine
-        Idle            // Manual pause (/ai stop or /ai idle): clear goal, stop auto-assigning Follow
+        Idle,           // Manual pause (/ai stop or /ai idle): clear goal, stop auto-assigning Follow
+        BaseSteward     // Autonomous Base Steward: stay at pinned base, tend crops, ranch/sweep, harvest wood, smelt, cook & quick-stack
     }
 
     private sealed class State
     {
         public CompanionMode Mode = CompanionMode.CombatAssist;
+        public string StewardWorldLoaded = "";
         public float NextCheckAt;
         public float NextTeleportAt;
         public bool Announced;
@@ -77,6 +79,8 @@ public static class AICombatCommander
         // Stance-Mimicking Fishing Assist (Fish ON) — per companion (default OFF)
         public bool FishingAssist;
         public float NextFishCheckAt;
+        public float NextDurabilityCheckAt;
+        public float NextBagSnapshotAt;
         public bool FishAssistActive;
         public int2 FishStandTile;
         public int2 FishWaterTile;
@@ -95,13 +99,13 @@ public static class AICombatCommander
 
     private static readonly Dictionary<string, State> States = new Dictionary<string, State>();
 
-    // Distinct formation offsets around the host (x, z in tiles) for up to 4 companions.
+    // Spacious 4-corner formation offsets around the host (x, z in tiles) leaving room for X5MultiPet companions.
     private static readonly float2[] FormationOffsets =
     {
-        new float2(-2.2f, -1.6f), // 0: Tank (top-left)
-        new float2( 2.2f, -1.6f), // 1: Fighter (top-right)
-        new float2(-2.2f,  1.8f), // 2: Mage (bottom-left)
-        new float2( 2.2f,  1.8f), // 3: Ranger (bottom-right)
+        new float2(-2.1f, -1.7f), // 0: Tank (top-left, ~2.70 tiles)
+        new float2( 2.1f, -1.7f), // 1: Fighter (top-right, ~2.70 tiles)
+        new float2(-2.1f,  2.0f), // 2: Mage (bottom-left, ~2.90 tiles)
+        new float2( 2.1f,  2.0f), // 3: Ranger (bottom-right, ~2.90 tiles)
     };
 
     // Escort offsets while the host is riding a boat, minecart, vehicle, or mount.
@@ -162,7 +166,24 @@ public static class AICombatCommander
         }
     }
 
-    public static string ModeText(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).Mode == CompanionMode.CombatAssist ? "CombatAssist (follow + fight)" : "Idle";
+    public static CompanionMode ModeOf(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).Mode;
+
+    public static bool IsBaseSteward(AIAgent a = null)
+    {
+        var ag = a ?? AIAgent.Cur;
+        if (ag == null) return false;
+        var s = StateOf(ag);
+        if (s.Mode == CompanionMode.BaseSteward) return true;
+        if (!AIPlayerSpikeMod.IsJoined(ag) && AIBaseSteward.IsStewardSavedForWorld(ag)) return true;
+        return false;
+    }
+
+    public static string ModeText(AIAgent a = null)
+    {
+        var ag = a ?? AIAgent.Cur;
+        if (IsBaseSteward(ag)) return "BaseSteward (auto base)";
+        return StateOf(ag).Mode == CompanionMode.CombatAssist ? "CombatAssist (follow + fight)" : "Idle";
+    }
 
     public static bool IsMiningAssist(AIAgent a = null) => StateOf(a ?? AIAgent.Cur).MiningAssist;
     public static void SetMiningAssist(bool on, AIAgent a = null)
@@ -210,6 +231,7 @@ public static class AICombatCommander
     {
         var s = StateOf(AIAgent.Cur);
         s.Mode = CompanionMode.CombatAssist;
+        s.StewardWorldLoaded = "";
         s.NextCheckAt = 0f;
         s.Announced = false;
         s.HasHomeAnchor = false;
@@ -241,6 +263,7 @@ public static class AICombatCommander
         s.LastFishHp = -1;
         // Preserve the player's saved assist toggles across world resets/reloads.
         LoadAssistPrefs(s, AIAgent.Cur != null ? AIAgent.Cur.Id : "claude");
+        AIBaseSteward.ResetAgent(AIAgent.Cur);
         s.LockedDurability.Clear();
         s.PendingInvalidate.Clear();
         s.FailedMineCooldowns.Clear();
@@ -250,35 +273,132 @@ public static class AICombatCommander
 
     public static void SetCombatAssist(World server, Entity player)
     {
-        var s = StateOf(AIAgent.Cur);
+        var ag = AIAgent.Cur;
+        var s = StateOf(ag);
+        bool wasSteward = s.Mode == CompanionMode.BaseSteward;
         s.Mode = CompanionMode.CombatAssist;
+        s.StewardWorldLoaded = AIPlayerSpikeMod.WorldIdNow ?? AIPlayerSpikeMod.WorldId ?? "";
         s.NextCheckAt = 0f;
         s.HasHomeAnchor = false;
         s.WanderUntil = 0f;
+        AIBaseSteward.SaveStewardForWorld(ag, false);
+        AIBaseSteward.ResetAgent(ag);
+        if (wasSteward && server != null && server.IsCreated && player != Entity.Null)
+            AIBody.Stop(server, player, UnityEngine.Time.realtimeSinceStartup, "returned to party", hard: true);
         AIGoals.SetGoal(server, player, GoalKind.Follow, ObjectID.None, "", 0, "commander", "host");
     }
 
     public static void SetIdle()
     {
-        var s = StateOf(AIAgent.Cur);
+        var ag = AIAgent.Cur;
+        var s = StateOf(ag);
         s.Mode = CompanionMode.Idle;
+        s.StewardWorldLoaded = AIPlayerSpikeMod.WorldIdNow ?? AIPlayerSpikeMod.WorldId ?? "";
         s.NextCheckAt = 0f;
         s.HasHomeAnchor = false;
         s.WanderUntil = 0f;
         s.MineAssistActive = false;
         s.ForageAssistActive = false;
         s.FishAssistActive = false;
-        AISummonAssist.Reset(AIAgent.Cur);
-        AIMobilityAssist.Reset(AIAgent.Cur);
+        AIBaseSteward.SaveStewardForWorld(ag, false);
+        AIBaseSteward.ResetAgent(ag);
+        AISummonAssist.Reset(ag);
+        AIMobilityAssist.Reset(ag);
         var curIdle = AIBody.PeekCurrent();
-        if (curIdle is MineSkill || curIdle is BreakSkill || curIdle is FishSkill)
+        if (curIdle is MineSkill || curIdle is BreakSkill || curIdle is FishSkill || curIdle is FarmSkill || curIdle is SmeltSkill || curIdle is CookSkill || curIdle is RootSkill || curIdle is TakeSkill)
         {
             var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null;
-            Entity p = AIPlayerSpikeMod.ServerPlayerOf(AIAgent.Cur);
+            Entity p = AIPlayerSpikeMod.ServerPlayerOf(ag);
             if (server != null && server.IsCreated && p != Entity.Null)
                 AIBody.Stop(server, p, UnityEngine.Time.realtimeSinceStartup, "/ai stop (assist cancelled)", hard: true);
         }
         AIGoals.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host });
+    }
+
+    public static void SetBaseSteward(World server, Entity player, bool teleportToBase = true)
+    {
+        var ag = AIAgent.Cur;
+        var s = StateOf(ag);
+        s.Mode = CompanionMode.BaseSteward;
+        s.StewardWorldLoaded = AIPlayerSpikeMod.WorldIdNow ?? AIPlayerSpikeMod.WorldId ?? "";
+        s.NextCheckAt = 0f;
+        s.HasHomeAnchor = false;
+        s.WanderUntil = 0f;
+        s.MineAssistActive = false;
+        s.ForageAssistActive = false;
+        s.FishAssistActive = false;
+        AISummonAssist.Reset(ag);
+        AIMobilityAssist.Reset(ag);
+        AIBaseSteward.SaveStewardForWorld(ag, true);
+
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        if (s.Escorting) EndEscort(server, player, now, s);
+        if (server != null && server.IsCreated && player != Entity.Null)
+        {
+            var cur = AIBody.PeekCurrent();
+            if (cur != null && cur.Status == SkillStatus.Running)
+                AIBody.Stop(server, player, now, "switched to base steward", hard: true);
+        }
+        AIGoals.ClearGoal(new GoalEnd("base steward mode", "cancelled") { By = EndBy.Host });
+        AIBaseSteward.OnEnterSteward(server, player, ag, teleportToBase);
+        AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: {ag?.Name} switched to BaseSteward mode");
+    }
+
+    public static bool ReturnStewardToParty(World server, AIAgent a)
+    {
+        if (a == null) return false;
+        AIBaseSteward.SaveStewardForWorld(a, false);
+        AIBaseSteward.ResetAgent(a);
+        using (AIAgent.Enter(a))
+        {
+            var s = StateOf(a);
+            s.Mode = CompanionMode.CombatAssist;
+            s.StewardWorldLoaded = AIPlayerSpikeMod.WorldIdNow ?? AIPlayerSpikeMod.WorldId ?? "";
+            s.HasHomeAnchor = false;
+            Entity p = AIPlayerSpikeMod.ServerPlayerOf(a);
+            if (server == null || !server.IsCreated || !AIPlayerSpikeMod.IsJoined(a) || p == Entity.Null)
+                return false;
+
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            AIBody.Stop(server, p, now, "join party from steward", hard: true);
+            Entity host = AIBody.HostEntity(server);
+            if (host != Entity.Null && host != p)
+                TeleportToHost(server, p, host, now, "join-party");
+            AIGoals.SetGoal(server, p, GoalKind.Follow, ObjectID.None, "", 0, "commander", "host");
+            return true;
+        }
+    }
+
+    public static int ReturnAllStewardsToParty(World server)
+    {
+        int count = 0;
+        for (int i = 0; i < AIAgent.All.Length; i++)
+        {
+            var ag = AIAgent.All[i];
+            if (!IsBaseSteward(ag)) continue;
+            if (ReturnStewardToParty(server, ag)) count++;
+            else count++;
+        }
+        return count;
+    }
+
+    private static void EnsureWorldStewardLoaded(World server, Entity player, State s)
+    {
+        string wid = AIPlayerSpikeMod.WorldIdNow ?? AIPlayerSpikeMod.WorldId;
+        if (string.IsNullOrEmpty(wid) || string.Equals(s.StewardWorldLoaded, wid, StringComparison.Ordinal))
+            return;
+        s.StewardWorldLoaded = wid;
+        var ag = AIAgent.Cur;
+        if (ag != null && AIBaseSteward.IsStewardSavedForWorld(ag))
+        {
+            s.Mode = CompanionMode.BaseSteward;
+            s.MineAssistActive = false;
+            s.ForageAssistActive = false;
+            s.FishAssistActive = false;
+            AIGoals.ClearGoal(new GoalEnd("restored base steward", "cancelled") { By = EndBy.Host });
+            AIBaseSteward.OnEnterSteward(server, player, ag, teleportIfFar: true);
+            AIPlayerSpikeMod.Log($"COMBAT-COMMANDER: restored saved BaseSteward mode for {ag.Name} (world={wid})");
+        }
     }
 
     private static long GraveEntityKey(Entity e) => ((long)e.Index << 32) | (uint)e.Version;
@@ -460,8 +580,18 @@ public static class AICombatCommander
             return;
         }
 
-        // Alive and healthy: keep snapshot and pre-existing grave list fresh
-        SnapshotBag(em, player, s);
+        // Alive and healthy: throttle bag snapshot to ~3 Hz (or immediately when HP < 40%)
+        bool lowHpSnap = false;
+        if (em.HasComponent<HealthCD>(player))
+        {
+            var hs = em.GetComponentData<HealthCD>(player);
+            if (hs.maxHealth > 0 && hs.health < hs.maxHealth * 0.40f) lowHpSnap = true;
+        }
+        if (lowHpSnap || now >= s.NextBagSnapshotAt)
+        {
+            s.NextBagSnapshotAt = now + 0.35f;
+            SnapshotBag(em, player, s);
+        }
         if (now >= s.NextGraveScanAt)
         {
             s.NextGraveScanAt = now + 1.0f;
@@ -476,6 +606,7 @@ public static class AICombatCommander
     {
         if (!AIPlanner.BridgeDisabled) return;
         var s = StateOf(AIAgent.Cur);
+        EnsureWorldStewardLoaded(server, player, s);
         if (!s.Announced)
         {
             s.Announced = true;
@@ -493,6 +624,15 @@ public static class AICombatCommander
         // Infinite Durability (anti-decay lock) for this AI companion's own server entity only.
         // Never repairs newly-equipped items (prevents free-repair exploit) and never touches the host or X5MultiPet.
         MaintainDurability(server, player, s);
+
+        if (s.Mode == CompanionMode.BaseSteward)
+        {
+            if (s.Escorting) EndEscort(server, player, now, s);
+            try { AIBaseSteward.Tick(server, player, now); }
+            catch (Exception bse) { AIPlayerSpikeMod.LogError("base steward tick failed", bse); }
+            return;
+        }
+
         if (s.Mode != CompanionMode.CombatAssist)
         {
             if (s.Escorting) EndEscort(server, player, now, s);
@@ -615,11 +755,13 @@ public static class AICombatCommander
         foreach (var a in AIAgent.All)
         {
             if (!AIPlayerSpikeMod.IsJoined(a)) continue;
+            var s = StateOf(a);
+            // Keep Base Stewards safely stationed at the base when recalling the adventure party!
+            if (s.Mode == CompanionMode.BaseSteward) continue;
             using (AIAgent.Enter(a))
             {
                 Entity p = AIPlayerSpikeMod.ServerPlayerOf(a);
                 if (p == Entity.Null) continue;
-                var s = StateOf(a);
                 if (TeleportToHost(server, p, host, now, "recall"))
                 {
                     AIMobilityAssist.Reset(a);
@@ -671,6 +813,10 @@ public static class AICombatCommander
     private static void MaintainDurability(World server, Entity player, State s)
     {
         if (server == null || !server.IsCreated || player == Entity.Null) return;
+        float nowTick = UnityEngine.Time.realtimeSinceStartup;
+        int myIdx = AIAgent.Cur != null ? AIAgent.Cur.Index : 0;
+        if (nowTick < s.NextDurabilityCheckAt) return;
+        s.NextDurabilityCheckAt = nowTick + 0.20f + myIdx * 0.04f;
         var em = server.EntityManager;
         if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return;
 
@@ -715,6 +861,16 @@ public static class AICombatCommander
             if (od.objectID == ObjectID.None)
             {
                 s.LockedDurability.Remove(slot);
+                continue;
+            }
+
+            // Fast path: unchanged locked item skips PugDatabase.GetObjectInfo lookup
+            if (!s.PendingInvalidate.ContainsKey(slot)
+                && s.LockedDurability.TryGetValue(slot, out var fastPrev)
+                && fastPrev.id == od.objectID
+                && fastPrev.variation == od.variation
+                && od.amount == fastPrev.lockedAmount)
+            {
                 continue;
             }
 
@@ -914,10 +1070,8 @@ public static class AICombatCommander
         int2 hostTile = new int2((int)math.round(hostPos.x), (int)math.round(hostPos.z));
         float2 off = FormationOffsets[myIdx % FormationOffsets.Length];
         int2 aim = hostTile + new int2((int)math.round(off.x), (int)math.round(off.y));
-
         int2 to = AITestControl.NearestWalkable(server, aim, skipCenter: true, out bool found);
-        if (!found)
-            to = AITestControl.NearestWalkable(server, hostTile, skipCenter: true, out found);
+        if (!found) to = AITestControl.NearestWalkable(server, hostTile, skipCenter: true, out found);
         if (found)
         {
             var myTr = em.GetComponentData<LocalTransform>(player);
@@ -939,19 +1093,28 @@ public static class AICombatCommander
     internal static void ApplySpreadAndWander(World server, Entity player, float now, ref ClientInput ci)
     {
         if (server == null || !server.IsCreated || player == Entity.Null) return;
+        var meAgent = AIAgent.Cur;
+        var sf = StateOf(meAgent);
         // Legacy Fishing Minigame flag for this body's cast: mirrors the host's own setting (default OFF = Instant Catch).
-        { var sf = StateOf(AIAgent.Cur); ci.useFishingMiniGame = sf.FishAssistActive && sf.HostFishMiniGame; }
-        if (StateOf(AIAgent.Cur).Escorting) return;
-        if (AIMobilityAssist.ApplyInput(server, player, now, ref ci)) return;
-        // Apply Summon Tome windup / release right before AIBody.ApplySecondaryRelease runs in AIPlayerSpikeMod.
-        AISummonAssist.ApplyInput(server, player, now, ref ci);
-        if (AISummonAssist.IsCasting(AIAgent.Cur)) return;
-        // Do not fight an active MineSkill or Forage BreakSkill with anti-overlap/formation/wander vectors.
+        ci.useFishingMiniGame = sf.FishAssistActive && sf.HostFishMiniGame;
+        if (sf.Escorting) return;
+        if (sf.Mode == CompanionMode.BaseSteward)
+        {
+            if (AIBaseSteward.IsBusyWithSkill(meAgent)) return;
+        }
+        else
+        {
+            if (AIMobilityAssist.ApplyInput(server, player, now, ref ci)) return;
+            // Apply Summon Tome windup / release right before AIBody.ApplySecondaryRelease runs in AIPlayerSpikeMod.
+            AISummonAssist.ApplyInput(server, player, now, ref ci);
+            if (AISummonAssist.IsCasting(meAgent)) return;
+        }
+        // Do not fight an active MineSkill, FishSkill, FarmSkill, SmeltSkill, CookSkill, RootSkill, TakeSkill or Forage BreakSkill with anti-overlap/formation/wander vectors.
         var curSpread = AIBody.PeekCurrent();
-        // Never nudge a fishing body: a step could drop the bobber / walk it into the water (the state ends when it moves).
-        if (curSpread is FishSkill activeFish && activeFish.Status == SkillStatus.Running) return;
-        if (curSpread is MineSkill activeMine && activeMine.Status == SkillStatus.Running) return;
-        if (StateOf(AIAgent.Cur).ForageAssistActive && curSpread is BreakSkill activeBreak && activeBreak.Status == SkillStatus.Running) return;
+        if (curSpread != null && curSpread.Status == SkillStatus.Running
+            && (curSpread is FishSkill || curSpread is MineSkill || curSpread is FarmSkill || curSpread is SmeltSkill || curSpread is CookSkill || curSpread is RootSkill || curSpread is TakeSkill))
+            return;
+        if (sf.ForageAssistActive && curSpread is BreakSkill activeBreak && activeBreak.Status == SkillStatus.Running) return;
         if (math.lengthsq(ci.movementDirection) > 0.01f) return;
         if (ci.IsButtonStateSet(CommandInputButtonStateNames.Interact_HeldDown)
             || ci.IsButtonStateSet(CommandInputButtonStateNames.SecondInteract_HeldDown))
@@ -960,9 +1123,8 @@ public static class AICombatCommander
         var em = server.EntityManager;
         if (!em.Exists(player) || !em.HasComponent<LocalTransform>(player)) return;
 
-        var meAgent = AIAgent.Cur;
         int myIdx = meAgent != null ? meAgent.Index : 0;
-        var s = StateOf(meAgent);
+        var s = sf;
         float2 me = em.GetComponentData<LocalTransform>(player).Position.xz;
 
         // 1. Anti-overlap separation from other online AI companions (priority 1)
@@ -976,7 +1138,7 @@ public static class AICombatCommander
             float2 op = em.GetComponentData<LocalTransform>(oe).Position.xz;
             float2 delta = me - op;
             float dist = math.length(delta);
-            if (dist < 1.85f)
+            if (dist < 2.0f)
             {
                 if (dist < 0.05f)
                 {
@@ -985,7 +1147,7 @@ public static class AICombatCommander
                     delta = new float2(math.cos(angle), math.sin(angle));
                     dist = 1f;
                 }
-                sep += (delta / dist) * (1.85f - dist);
+                sep += (delta / dist) * (2.0f - dist);
                 nearCount++;
             }
         }
@@ -1040,8 +1202,13 @@ public static class AICombatCommander
                     }
                     else
                     {
-                        ci.movementDirection = (toSpot / spotDist) * 0.50f;
-                        return;
+                        var trDrift = new AITileReader(em);
+                        int2 nextTile = new int2((int)math.floor(me.x + (toSpot.x / spotDist) * 0.7f), (int)math.floor(me.y + (toSpot.y / spotDist) * 0.7f));
+                        if (!trDrift.Ok || trDrift.Walkable(nextTile))
+                        {
+                            ci.movementDirection = (toSpot / spotDist) * 0.50f;
+                            return;
+                        }
                     }
                 }
             }
@@ -1057,6 +1224,11 @@ public static class AICombatCommander
         else if (s.Mode == CompanionMode.CombatAssist && hasHost)
         {
             s.HomeAnchor = hostPos + FormationOffsets[myIdx % FormationOffsets.Length];
+        }
+        else if (s.Mode == CompanionMode.BaseSteward)
+        {
+            int2 pin = AIBaseSteward.GetBasePin(server);
+            s.HomeAnchor = (float2)pin + AIBaseSteward.GetStandOffset(myIdx);
         }
 
         if (now < s.WanderUntil)
@@ -1106,17 +1278,12 @@ public static class AICombatCommander
     }
 
     // ---- Stance-Aware Mining Assist (v1.1) ----
-    // When enabled for a companion:
-    //  - Combat priority: pauses immediately if any live enemy is within 10 tiles of the companion or host.
-    //  - Host detection: activates when the host is holding a mining tool (MiningPick / Sledge / DrillTool / Shovel).
-    //  - Target priority: natural ore/wall directly in front of the host first, then closest natural ore/wall within 7 tiles.
-    //  - Strict safe filter: refuses all player base structures via TunnelSkill.IsBaseStructureId and protected edge walls.
-    // True while this agent's Mining Assist or Forage Assist owns a live running skill (Follow/Wait should yield).
     internal static bool IsAssistOwningSkill(AIAgent a = null)
     {
         var ag = a ?? AIAgent.Cur;
         if (ag == null) return false;
         var s = StateOf(ag);
+        if (s.Mode == CompanionMode.BaseSteward && AIBaseSteward.IsBusyWithSkill(ag)) return true;
         bool ownsMine = s.MiningAssist && s.MineAssistActive;
         bool ownsForage = s.ForageAssist && s.ForageAssistActive;
         bool ownsFish = s.FishingAssist && s.FishAssistActive;
@@ -1131,8 +1298,6 @@ public static class AICombatCommander
 
     internal static bool IsMiningAssistOwningSkill(AIAgent a = null) => IsAssistOwningSkill(a);
 
-    // Collects live reserved target & stand tiles from OTHER online companions currently running Mining Assist.
-    // Zero ghost reservations: requires IsJoined && MineAssistActive && current skill is a Running MineSkill.
     private static void CollectLiveReservations(AIAgent meAgent, HashSet<int2> reservedTargets, HashSet<int2> reservedStands)
     {
         reservedTargets.Clear();
@@ -1166,7 +1331,6 @@ public static class AICombatCommander
         float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
         float hostDist = math.distance(mePos, hostPos);
 
-        // Track host movement speed so we don't detour to mine while the host is sprinting past walls.
         if (s.LastHostSampleAt > 0f)
         {
             float dt = now - s.LastHostSampleAt;
@@ -1185,10 +1349,8 @@ public static class AICombatCommander
             s.HostMoveSpeedForMine = 0f;
         }
 
-        // Idle throttle: avoid running HasNearbyEnemy EntityQuery every frame when not actively mining.
         if (!s.MineAssistActive && now < s.NextMineCheckAt) return false;
 
-        // 1. Combat priority: if any live enemy is nearby, immediately cancel Mining Assist and resume CombatAssist.
         if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
         {
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
@@ -1198,7 +1360,6 @@ public static class AICombatCommander
             return false;
         }
 
-        // 1b. Leash distance: if host moved > 8.5 tiles away, immediately cancel mining so AI catches up.
         if (hostDist > 8.5f)
         {
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
@@ -1208,19 +1369,14 @@ public static class AICombatCommander
             return false;
         }
 
-        // Throttle target scanning
         if (now < s.NextMineCheckAt) return s.MineAssistActive;
         s.NextMineCheckAt = now + 0.8f;
 
-        // Best mining power across hotbar AND bag (not just currently held item)
         int plannedDmg = AITunnel.PlannedDamage(server, player, out _, out string dmgNote);
         bool unknownBonus = !string.IsNullOrEmpty(dmgNote) && dmgNote.Contains("보너스 모름");
         var placedWall = AIWayLayer.PlacedWallCloser(server, player);
 
-        // 2. If already mining a valid tile, keep going; if it ended/cleared (AIBody.EndSkill sets Current=null)
-        // while the wall is still standing, blacklist that tile for 15s.
         var curSkill = AIBody.PeekCurrent();
-        // Let an in-progress Forage BreakSkill finish (~0.8-1.5s) instead of cancelling it with MineSkill.
         if (s.ForageAssistActive && curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
             return false;
         if (s.MineAssistActive)
@@ -1232,14 +1388,10 @@ public static class AICombatCommander
             s.MineAssistActive = false;
         }
 
-        // Don't pull AI away to mine behind the host when catching up (> 6 tiles).
         if (hostDist > 6.0f) return false;
-
-        // 2b. AI must carry an unbroken mining tool of its own — NEVER spawn bare-hand MineSkill!
         if (!TunnelSkill.HasAnyMiningTool(server, player))
             return false;
 
-        // Prune expired failed-tile cooldowns
         if (s.FailedMineCooldowns.Count > 0)
         {
             var expired = new List<int2>();
@@ -1248,8 +1400,6 @@ public static class AICombatCommander
             for (int i = 0; i < expired.Count; i++) s.FailedMineCooldowns.Remove(expired[i]);
         }
 
-        // 3. Smart trigger: host must hold a mining tool AND not be sprinting fast (> 4.2 tiles/s)
-        // unless directly facing a mineable wall within 2 tiles.
         if (!IsHoldingMiningTool(em, host))
         {
             s.MineAssistActive = false;
@@ -1276,12 +1426,10 @@ public static class AICombatCommander
         if (s.HostMoveSpeedForMine > 4.2f && !hostFacingWall)
             return false;
 
-        // Live team reservation check (zero ghost locks)
         var reservedTargets = new HashSet<int2>();
         var reservedStands = new HashSet<int2>();
         CollectLiveReservations(meAgent, reservedTargets, reservedStands);
 
-        // 4. Sector-weighted target selection using FormationOffsets so the 4 companions split up naturally
         float2 mySector = FormationOffsets[myIdx % FormationOffsets.Length];
         float2 mySectorDir = math.normalizesafe(mySector, new float2(1f, 0f));
 
@@ -1307,8 +1455,7 @@ public static class AICombatCommander
                 float2 relFromHost = new float2(dx, dy);
                 float distFromMe = math.distance(mePos, new float2(p.x, p.y));
                 if (distFromMe > 6.5f) continue;
-                float align = math.dot(math.normalizesafe(relFromHost, float2.zero), mySectorDir); // -1..+1
-                // Prefer: natural ore nodes, closer to this AI, and aligned with this AI's formation sector.
+                float align = math.dot(math.normalizesafe(relFromHost, float2.zero), mySectorDir);
                 float score = (isOre ? 0f : 18f) + distFromMe * 1.4f + (1f - align) * 4.5f;
                 if (score < bestScore)
                 {
@@ -1326,16 +1473,13 @@ public static class AICombatCommander
             return false;
         }
 
-        // Only take over if not actively running CombatScriptSkill or EatSkill (never interrupt chewing food!)
         if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
             return false;
-        // Start hysteresis: require no enemy within 11.5f (cancel threshold is 10.0f) to prevent start/cancel flapping.
         if (HasNearbyEnemy(em, player, mePos, hostPos, 11.5f))
             return false;
 
         s.MineAssistActive = true;
         s.MineAssistTarget = bestTile;
-        // Enable NoPickupWait so companions chain-mine continuously instead of standing 3s per block.
         AIBody.StartSkill(server, player, new MineSkill(bestTile, bestIsOre) { NoPickupWait = true }, now);
         var started = AIBody.PeekCurrent();
         if (started == null || started.Status == SkillStatus.Failed)
@@ -1418,7 +1562,7 @@ public static class AICombatCommander
         return false;
     }
 
-    // ---- Auto-Forage Assist (wild ripe plants & ground food ONLY; 4-layer farm/base/rare safety filter) ----
+    // ---- Auto-Forage Assist ----
     private static void CollectLiveForageReservations(AIAgent meAgent, HashSet<Entity> reservedEnts, HashSet<int2> reservedTiles)
     {
         reservedEnts.Clear();
@@ -1452,7 +1596,6 @@ public static class AICombatCommander
         float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
         float hostDist = math.distance(mePos, hostPos);
 
-        // Track host speed (same lightweight estimator as Mining Assist)
         if (s.LastHostSampleAt > 0f)
         {
             float dt = now - s.LastHostSampleAt;
@@ -1471,10 +1614,8 @@ public static class AICombatCommander
             s.HostMoveSpeedForMine = 0f;
         }
 
-        // Idle throttle: avoid running HasNearbyEnemy EntityQuery every frame when not actively foraging.
         if (!s.ForageAssistActive && now < s.NextForageCheckAt) return false;
 
-        // Priority 1: Combat — immediately cancel foraging if a live hostile enemy is within 10 tiles.
         if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
         {
             if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
@@ -1484,7 +1625,6 @@ public static class AICombatCommander
             return false;
         }
 
-        // Priority 2: Leash distance — cancel foraging if host moved > 8.5 tiles away.
         if (hostDist > 8.5f)
         {
             if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
@@ -1494,12 +1634,10 @@ public static class AICombatCommander
             return false;
         }
 
-        // Never interrupt CombatScriptSkill or EatSkill!
         var curSkill = AIBody.PeekCurrent();
         if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
             return false;
 
-        // Throttle scanning
         if (now < s.NextForageCheckAt) return s.ForageAssistActive;
         s.NextForageCheckAt = now + 0.9f;
 
@@ -1507,17 +1645,14 @@ public static class AICombatCommander
         {
             if (curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
                 return true;
-            // AIBody.EndSkill clears Current=null on failure: if the target entity is still alive, blacklist it for 15s.
             if (IsForageEntityAlive(em, s.ForageTargetEntity))
                 s.FailedForageCooldowns[s.ForageTargetEntity] = now + 15f;
             s.ForageAssistActive = false;
         }
 
-        // Don't pull AI back when catching up (> 6 tiles) or when host is sprinting past (> 4.5 tiles/s)
         if (hostDist > 6.0f || s.HostMoveSpeedForMine > 4.5f)
             return false;
 
-        // Prune expired failed-entity cooldowns
         if (s.FailedForageCooldowns.Count > 0)
         {
             var expired = new List<Entity>();
@@ -1568,21 +1703,15 @@ public static class AICombatCommander
                 var od = em.GetComponentData<ObjectDataCD>(e);
                 if (od.objectID == ObjectID.None) continue;
 
-                // Layer 1: Never touch rare / tell-only objects (Giant Mushroom, etc.)
                 if (AIRareKinds.TellOnly(od.objectID)) continue;
 
-                // Check ripe edible food source & non-hurting
                 var fs = AIFoodSource.Of(server, e, od.objectID);
                 if (fs.food == ObjectID.None || (fs.plant && !fs.ripe)) continue;
                 if (AICombatArms.Hurts(server, fs.food, 0)) continue;
 
-                // Layer 2: Never touch player-tilled or watered farmland crops
                 if (AIFarmPlotBook.FieldCrop(server, e) || AIFarm.IsDug(tr, tile) || AIFarm.IsWatered(tr, tile)) continue;
-
-                // Layer 3: Never touch base areas, farm plot book tiles, or protected walls
                 if (AIFarmPlotBook.Has(tile) || AIFarmPlotBook.BaseAt(tile) >= 0 || AIEdge.IsProtectedWall(tile)) continue;
 
-                // Layer 4: Never touch player-placed base structures or crafted prefabs
                 if (TunnelSkill.IsBaseStructureId(od.objectID)) continue;
                 var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
                 if (info != null && info.objectType == ObjectType.PlaceablePrefab) continue;
@@ -1590,7 +1719,6 @@ public static class AICombatCommander
                     && floorObj != ObjectID.None && TunnelSkill.IsBaseStructureId(floorObj))
                     continue;
 
-                // Bag room check (don't smash food onto the ground when full)
                 if (!AIBody.BagHasRoomFor(server, player, fs.food)) continue;
 
                 float distMe = math.distance(mePos, p);
@@ -1612,7 +1740,6 @@ public static class AICombatCommander
             s.ForageAssistActive = false;
             return false;
         }
-        // Start hysteresis: require no enemy within 11.5f (cancel threshold is 10.0f).
         if (HasNearbyEnemy(em, player, mePos, hostPos, 11.5f))
             return false;
 
@@ -1630,7 +1757,6 @@ public static class AICombatCommander
         return true;
     }
 
-    // Matches BreakSkill.Alive: skips disabled, destroyed-pending-despawn, or dead entities.
     private static bool IsForageEntityAlive(EntityManager em, Entity e)
     {
         if (e == Entity.Null || !em.Exists(e)) return false;
@@ -1641,9 +1767,7 @@ public static class AICombatCommander
     }
 
     // ---- Stance-Mimicking Fishing Assist ("Fish ON") ----
-    // The companion fishes only while the HOST is in a fishing stance (casting/fishing, or holding an unbroken rod standing
-    // still next to water). Combat/EatSkill/Mining keep priority; Forage waits. Server-side only; no Harmony/reflection.
-    private const int HostSafeEnd = 27;   // slots [27, 30) belong to X5MultiPet's reserve: never scanned, never touched
+    private const int HostSafeEnd = 27;
 
     private static void SampleHostSpeed(State s, float2 hostPos, float now)
     {
@@ -1686,7 +1810,6 @@ public static class AICombatCommander
                 if (info != null && info.objectType == ObjectType.FishingRod) return true;
             }
         }
-        // Fallback: check the host/player's ContainedObjectsBuffer at equippedSlotIndex in case EquippedObjectCD lags.
         if (em.HasBuffer<ContainedObjectsBuffer>(entity))
         {
             var buf = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
@@ -1707,8 +1830,6 @@ public static class AICombatCommander
     private static bool IsOpenWaterCell(in AITileReader.Cell c) =>
         c.HasWater && !c.HasBridge && !c.HasWall && !c.HasFence;
 
-    // Fishing-specific threat check: ignores passive SlimeBlob unless right next to the AI (<= 2.2f) or the AI took damage,
-    // and ignores enemies behind walls / out of line-of-sight. Always yields immediately if AIBrain is in combat.
     private static bool HasFishingThreat(EntityManager em, Entity player, float2 mePos, float2 hostPos, State s, out string why)
     {
         why = "";
@@ -1771,9 +1892,6 @@ public static class AICombatCommander
         return false;
     }
 
-    // Host fishing stance with hysteresis. A real fishing state, or (unbroken rod in hand + speed <= 3.8 tiles/s + water within
-    // 8 tiles) refreshes HostLastFishingSeenAt; the stance then lasts 1.5 s past the last sighting (the host is re-casting).
-    // Holding anything else (not a rod) for more than 1.0 s ends it at once.
     private static bool EvaluateHostFishingStance(World server, EntityManager em, Entity host, float2 hostPos, float now, State s, out string diag)
     {
         diag = "";
@@ -1808,7 +1926,6 @@ public static class AICombatCommander
         return true;
     }
 
-    // Called by FishSkill.Cooldown: may this companion cast again from the same stand?
     internal static bool FishCanRepeat(World server, Entity player, float now, int rodSlot, out string why)
     {
         why = "";
@@ -1833,7 +1950,6 @@ public static class AICombatCommander
         return true;
     }
 
-    // Live reservations of OTHER online companions that are currently running a FishSkill (zero ghost reservations).
     private static void CollectLiveFishReservations(AIAgent meAgent, HashSet<int2> reservedStands, HashSet<int2> reservedWaters)
     {
         reservedStands.Clear();
@@ -1860,9 +1976,6 @@ public static class AICombatCommander
             || slot == eq.ring1SlotIndex || slot == eq.ring2SlotIndex || slot == eq.offHandIndex || slot == eq.bagIndex || slot == eq.lanternIndex;
     }
 
-    // The best unbroken rod (higher tier ObjectID = stronger) in this companion's own slots 0..MainEnd (supports JuteBag 40 slots;
-    // never touches the host entity). A rod in the bag is swapped into the hotbar (durability lock invalidated for both slots
-    // immediately after the swap: no repair). Returns -1 when there is no usable rod.
     private static int EnsureRodOnHotbar(World server, Entity player, State s, float now)
     {
         var em = server.EntityManager;
@@ -1878,7 +1991,7 @@ public static class AICombatCommander
             var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
             if (info == null || info.objectType != ObjectType.FishingRod) continue;
             if (PlayerController.ItemIsBroken(od)) continue;
-            int tier = (int)od.objectID;   // Wood < Tin < Iron < Scarlet < Octarine < Galaxite < Solarite
+            int tier = (int)od.objectID;
             if (tier > bestTier || (tier == bestTier && i < 10 && bestSlot >= 10)) { bestTier = tier; bestSlot = i; }
         }
         if (bestSlot < 0)
@@ -1891,10 +2004,8 @@ public static class AICombatCommander
         int hot = -1;
         int hotEnd = math.min(10, buf.Length);
         int heldSlot = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
-        // Pass 1: empty non-equipment hotbar slot.
         for (int i = 0; i < hotEnd && hot < 0; i++)
             if (buf[i].objectData.objectID == ObjectID.None && !IsEquipmentSlotOf(em, player, i)) hot = i;
-        // Pass 2: 9 down to 0, junk/blocks/non-combat-non-tool items.
         for (int i = hotEnd - 1; i >= 0 && hot < 0; i--)
         {
             if (IsEquipmentSlotOf(em, player, i)) continue;
@@ -1906,7 +2017,6 @@ public static class AICombatCommander
                 || info.objectType == ObjectType.FishingRod || info.objectType == ObjectType.Offhand || info.objectType == ObjectType.Lantern) continue;
             hot = i;
         }
-        // Pass 3: 9 down to 0, any non-equipment, non-primary-weapon slot (e.g. food/tools/blocks).
         for (int i = hotEnd - 1; i >= 0 && hot < 0; i--)
         {
             if (IsEquipmentSlotOf(em, player, i)) continue;
@@ -1915,7 +2025,6 @@ public static class AICombatCommander
             if (info != null && AIHandCapabilities.IsWeapon(info.objectType.ToString())) continue;
             hot = i;
         }
-        // Pass 4 (last resort when 0..9 are all weapons/tools): slot 9 (or 8 if 9 is currently held/equipment).
         if (hot < 0)
         {
             for (int i = hotEnd - 1; i >= 0 && hot < 0; i--)
@@ -1933,7 +2042,6 @@ public static class AICombatCommander
         return hot;
     }
 
-    // 360-degree shore stand + open-water tile (works on 1x1 ponds and every water/lava biome).
     private static bool FindFishSpot(World server, Entity player, AITileReader tr, float2 hostPos, float2 mePos, int myIdx, State s,
         HashSet<int2> reservedStands, HashSet<int2> reservedWaters, out int2 bestStand, out int2 bestWater)
     {
@@ -1959,7 +2067,6 @@ public static class AICombatCommander
                     if (!(sc.Walkable && !sc.HasWall && !sc.HasFence && !sc.HasRoot && !(sc.HasWater && !sc.HasBridge))) continue;
                     if (!AIEdge.StandOk(tr, p, blocked, shut)) continue;
 
-                    // Lightweight reachability check: known walkable OR nearby (<= 4.5f) with no wall/fence directly at midpoint.
                     float dMe = math.distance(mePos, (float2)p);
                     bool reachable = AITravel.KnownWalkable(p);
                     if (!reachable && dMe <= 4.5f)
@@ -1970,7 +2077,6 @@ public static class AICombatCommander
                     }
                     if (!reachable) continue;
 
-                    // Scan water tiles in all 360 degrees (including diagonals) at distance 1.4..4.0.
                     for (int wx = -4; wx <= 4; wx++)
                     {
                         for (int wy = -4; wy <= 4; wy++)
@@ -2019,7 +2125,17 @@ public static class AICombatCommander
         var curSkill = AIBody.PeekCurrent();
         bool fishRunning = curSkill is FishSkill && curSkill.Status == SkillStatus.Running;
 
-        // Priority 1: Combat — ignore passive SlimeBlob unless close (<= 2.2f) or damaged; ignore enemies behind walls.
+        if (!s.FishAssistActive && !fishRunning)
+        {
+            if (now < s.NextFishCheckAt) return false;
+            s.NextFishCheckAt = now + 0.55f + myIdx * 0.06f;
+            if (!IsHoldingFishingRod(em, host))
+            {
+                LogFishDiag(s, meAgent, "host not holding rod (idle skip)");
+                return false;
+            }
+        }
+
         if (HasFishingThreat(em, player, mePos, hostPos, s, out string threatWhy))
         {
             if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: " + threatWhy, hard: true);
@@ -2027,7 +2143,6 @@ public static class AICombatCommander
             LogFishDiag(s, meAgent, threatWhy);
             return false;
         }
-        // Priority 2: Leash — host moved away (> 9.5 tiles): stop and run after them.
         if (hostDist > 9.5f)
         {
             if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: host moved away (leash)", hard: true);
@@ -2035,7 +2150,6 @@ public static class AICombatCommander
             LogFishDiag(s, meAgent, $"leash ({hostDist:F1} > 9.5)");
             return false;
         }
-        // Never interrupt CombatScriptSkill or EatSkill; let a running Forage BreakSkill finish (~1 s) before fishing.
         if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
         {
             LogFishDiag(s, meAgent, $"busy ({curSkill.Name})");
@@ -2047,7 +2161,6 @@ public static class AICombatCommander
             return false;
         }
 
-        // Host stance (with hysteresis); leaving it stops the skill immediately.
         if (!EvaluateHostFishingStance(server, em, host, hostPos, now, s, out string stanceWhy))
         {
             if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: " + stanceWhy, hard: true);
@@ -2062,7 +2175,6 @@ public static class AICombatCommander
         if (s.FishAssistActive)
         {
             if (fishRunning) return true;
-            // The skill ended (AIBody.EndSkill clears Current): a failed one blacklists its stand for 20 s.
             var ended = s.FishSkillRef;
             if (ended != null && ended.Status == SkillStatus.Failed) s.FailedFishSpots[ended.StandTile] = now + 20f;
             s.FishAssistActive = false;
@@ -2142,7 +2254,6 @@ public static class AICombatCommander
             tr.Read(p, out var cl);
             if (!cl.HasWall || cl.HasFence || cl.HasImmune) return false;
             isOre = cl.HasOre;
-            // Convert tileset -> ObjectID & damage reduction through AIWallData.TryGet (never cast tileset directly to ObjectID).
             if (AIWallData.TryGet(server, cl.Wall.tileset, out _, out int red, out ObjectID wallObj))
             {
                 wallRed = red;

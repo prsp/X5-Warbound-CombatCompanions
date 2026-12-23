@@ -35,6 +35,7 @@ internal static class AISummonAssist
         public bool HasOtherWeapon;
         public float PhaseStartAt;
         public float CooldownUntil;
+        public float NextIdleScanAt;
         public float LastLogAt = -999f;
         public int StartMinions;
         public int StartMana;
@@ -72,6 +73,7 @@ internal static class AISummonAssist
             s.ActiveTomeSlot = -1;
             s.ActiveTomeId = ObjectID.None;
             s.CooldownUntil = 0f;
+        s.NextIdleScanAt = 0f;
             s.CastReleased = false;
         }
     }
@@ -307,86 +309,96 @@ internal static class AISummonAssist
             }
         }
 
-        float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
-        bool enemyNear = HasVisibleHostile(em, player, mePos, EnemyRange);
-
-        if (s.Phase == Phase.Casting)
+        if (s.Phase == Phase.Cooldown)
         {
-            if (!enemyNear)
+            if (now < s.CooldownUntil) return;
+            s.Phase = Phase.Idle;
+        }
+
+        if (s.Phase == Phase.Idle)
+        {
+            if (now < s.NextIdleScanAt) return;
+            s.NextIdleScanAt = now + 0.40f + agent.Index * 0.07f;
+        }
+
+        // Cheap inventory & minion-cap checks BEFORE running HasVisibleHostile EntityQuery (saves ~240 queries/sec)
+        if (s.Phase == Phase.Idle)
+        {
+            if (GetActiveMinions(em, player) >= GetMaxMinions(em, player)) return;
+            ScanInventory(server, player, out int preTomeSlot, out ObjectDataCD preTomeOd, out bool preHasOther);
+            s.HasOtherWeapon = preHasOther;
+            if (preTomeSlot < 0) return;
+
+            float2 mePosIdle = em.GetComponentData<LocalTransform>(player).Position.xz;
+            if (!HasVisibleHostile(em, player, mePosIdle, EnemyRange)) return;
+
+            int tomeSlot = preTomeSlot;
+            ObjectDataCD tomeOd = preTomeOd;
+            int curMinions = GetActiveMinions(em, player);
+            int maxMinions = GetMaxMinions(em, player);
+            if (curMinions >= maxMinions) return;
+
+            if (GetMana(em, player, out int mana, out bool unlimited) && !unlimited)
             {
-                // Mid-cast enemy death guard: exit cleanly and restore bag slot immediately.
-                FinishCast(server, player, agent, s, now, GetActiveMinions(em, player) > s.StartMinions);
-                return;
+                int estCost = EstimateManaCost(server, player, tomeOd);
+                if (mana < estCost)
+                {
+                    LogThrottled(s, $"SUMMON-ASSIST {agent.Name}: low mana ({mana}/{estCost}) for {tomeOd.objectID}", now);
+                    s.Phase = Phase.Cooldown;
+                    s.CooldownUntil = now + FailCooldownSec;
+                    return;
+                }
             }
-            int active = GetActiveMinions(em, player);
-            int maxM = GetMaxMinions(em, player);
-            if (active >= maxM || now - s.PhaseStartAt > CastTimeoutSec)
+
+            int targetHot = tomeSlot;
+            if (tomeSlot >= 10)
             {
-                FinishCast(server, player, agent, s, now, active >= maxM || active > s.StartMinions);
-                return;
+                var buf = em.GetBuffer<ContainedObjectsBuffer>(player, false);
+                int temp = PickTempHotbarSlot(em, player, agent.Id, buf);
+                if (temp < 0)
+                {
+                    LogThrottled(s, $"SUMMON-ASSIST {agent.Name}: no free hotbar slot for {tomeOd.objectID}", now);
+                    s.Phase = Phase.Cooldown;
+                    s.CooldownUntil = now + FailCooldownSec;
+                    return;
+                }
+                AIQuickStack.SwapSlots(em, player, buf, tomeSlot, temp);
+                AICombatCommander.InvalidateDurabilityLock(player, tomeSlot);
+                AICombatCommander.InvalidateDurabilityLock(player, temp);
+                s.TempHotSlot = temp;
+                s.OrigBagSlot = tomeSlot;
+                s.SwappedTomeId = tomeOd.objectID;
+                s.SwappedTomeVar = tomeOd.variation;
+                targetHot = temp;
             }
+            s.ActiveTomeSlot = targetHot;
+            s.ActiveTomeId = tomeOd.objectID;
+            s.ActiveTomeVar = tomeOd.variation;
+            s.StartMinions = curMinions;
+            s.MaxMinionsSnapshot = maxMinions;
+            GetMana(em, player, out s.StartMana, out _);
+            s.Phase = Phase.Casting;
+            s.PhaseStartAt = now;
+            s.CastReleased = false;
             return;
         }
 
-        if (s.Phase == Phase.Cooldown)
+        // Phase.Casting (short ~0.42s window)
+        float2 mePos = em.GetComponentData<LocalTransform>(player).Position.xz;
+        bool enemyNear = HasVisibleHostile(em, player, mePos, EnemyRange);
+        if (!enemyNear)
         {
-            if (now >= s.CooldownUntil) s.Phase = Phase.Idle;
-            else return;
+            // Mid-cast enemy death guard: exit cleanly and restore bag slot immediately.
+            FinishCast(server, player, agent, s, now, GetActiveMinions(em, player) > s.StartMinions);
+            return;
         }
-
-        if (!enemyNear) return;
-
-        ScanInventory(server, player, out int tomeSlot, out ObjectDataCD tomeOd, out bool hasOtherWeapon);
-        s.HasOtherWeapon = hasOtherWeapon;
-        if (tomeSlot < 0) return;
-
-        int curMinions = GetActiveMinions(em, player);
-        int maxMinions = GetMaxMinions(em, player);
-        if (curMinions >= maxMinions) return;
-
-        if (GetMana(em, player, out int mana, out bool unlimited) && !unlimited)
+        int active = GetActiveMinions(em, player);
+        int maxM = GetMaxMinions(em, player);
+        if (active >= maxM || now - s.PhaseStartAt > CastTimeoutSec)
         {
-            int estCost = EstimateManaCost(server, player, tomeOd);
-            if (mana < estCost)
-            {
-                LogThrottled(s, $"SUMMON-ASSIST {agent.Name}: low mana ({mana}/{estCost}) for {tomeOd.objectID}", now);
-                s.Phase = Phase.Cooldown;
-                s.CooldownUntil = now + FailCooldownSec;
-                return;
-            }
+            FinishCast(server, player, agent, s, now, active >= maxM || active > s.StartMinions);
+            return;
         }
-
-        int targetHot = tomeSlot;
-        if (tomeSlot >= 10)
-        {
-            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, false);
-            int temp = PickTempHotbarSlot(em, player, agent.Id, buf);
-            if (temp < 0)
-            {
-                LogThrottled(s, $"SUMMON-ASSIST {agent.Name}: no free hotbar slot for {tomeOd.objectID}", now);
-                s.Phase = Phase.Cooldown;
-                s.CooldownUntil = now + FailCooldownSec;
-                return;
-            }
-            AIQuickStack.SwapSlots(em, player, buf, temp, tomeSlot);
-            AICombatCommander.InvalidateDurabilityLock(player, temp);
-            AICombatCommander.InvalidateDurabilityLock(player, tomeSlot);
-            s.TempHotSlot = temp;
-            s.OrigBagSlot = tomeSlot;
-            s.SwappedTomeId = tomeOd.objectID;
-            s.SwappedTomeVar = tomeOd.variation;
-            targetHot = temp;
-        }
-
-        s.ActiveTomeSlot = targetHot;
-        s.ActiveTomeId = tomeOd.objectID;
-        s.ActiveTomeVar = tomeOd.variation;
-        s.StartMinions = curMinions;
-        s.MaxMinionsSnapshot = maxMinions;
-        GetMana(em, player, out s.StartMana, out _);
-        s.Phase = Phase.Casting;
-        s.PhaseStartAt = now;
-        s.CastReleased = false;
     }
 
     // Called from AICombatCommander.ApplySpreadAndWander right before AIBody.ApplySecondaryRelease.

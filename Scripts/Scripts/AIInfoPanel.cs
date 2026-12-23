@@ -1,10 +1,11 @@
 using System;
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine;
 
 // Compact IMGUI companion panel with a Core Keeper-style 3-column Equipment Grid.
 // Reads live ECS data from the server world; swaps go through UIActionBuffer (Inventory.Create.Swap).
-// Display layer localized via AILoc (Auto game language / EN / TH) without touching internal AI logic.
+// Display layer localized via AILoc (Auto game language / EN / TH + 12 more languages) without touching internal AI logic.
 // Never modifies CharacterWindowUI, playerInventoryUI, or X5MultiPet.
 internal sealed class AIInfoPanel : MonoBehaviour
 {
@@ -15,6 +16,10 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private bool _hosted;
     private const int SettingsIndex = 4;
     private int _selected = -1; // 0..3 = Tank..Ranger, 4 = Party Settings (Cfg)
+    private int _cfgSubTab; // 0 = Party [⚔], 1 = Base Steward [⌂]
+    private bool _editingStockQuota;
+    private float _pinConfirmUntil;
+    private float _coreResetConfirmUntil;
     private int _tab; // 0 = Skills, 1 = Equipment, 2 = Bag
     private int _equipSlotIndex = -1;
     private int _selectedSkillId = -1; // -1 = 12-skill overview, 0..11 = interactive 8-node talent tree
@@ -52,6 +57,9 @@ internal sealed class AIInfoPanel : MonoBehaviour
         _focusTeachReplyNext = false;
         _focusTeachTriggerNext = false;
         _editingRule = null;
+        _editingStockQuota = false;
+        _pinConfirmUntil = 0f;
+        _coreResetConfirmUntil = 0f;
     }
     private float _equipNoticeUntil;
     private float _refreshAt;
@@ -203,8 +211,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
     private void OnGUI()
     {
-        // Draw Overhead Speech Bubbles whenever CanDrawBase && AIBanter.IsEnabled (even when top bar is collapsed).
-        // Read-only overlay: never affects SampleCapture() mouse blocking.
         if (CanDrawBase && AIBanter.IsEnabled && _server != null && _server.IsCreated)
         {
             Matrix4x4 bm = GUI.matrix;
@@ -235,7 +241,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private static string LocalNodeName(SkillTalentsTable.SkillTalentInfo info) =>
         AILoc.GameTerm("SkillTalents/" + info.name, AISkillTalentHelper.GetNodeEnglishName(info));
 
-    // Formats Core Keeper's localized Conditions/* template by substituting {0} cleanly (preventing raw "{0}%" text).
     private static string LocalNodeBonus(SkillTalentsTable.SkillTalentInfo info, int rank)
     {
         int val = info.conditionValuePerPoint * Math.Max(1, rank);
@@ -256,29 +261,49 @@ internal sealed class AIInfoPanel : MonoBehaviour
         return $"{valSign} {cond}";
     }
 
-    private static string LocalStatus(string raw)
+    private static string LocalStatus(string raw, AIAgent agent)
     {
+        if (agent != null && AICombatCommander.IsBaseSteward(agent))
+            return AILoc.F("status.base_steward_fmt", AIBaseSteward.GetCompanionStatusShort(agent));
         if (string.IsNullOrEmpty(raw)) return "";
         if (raw == "Loading info...") return AILoc.T("ui.loading_info");
-        if (raw.StartsWith("CombatAssist", StringComparison.Ordinal)) return AILoc.T("status.combat_assist");
-        if (raw.StartsWith("Idle", StringComparison.Ordinal)) return AILoc.T("status.idle");
+        if (raw.IndexOf("CombatAssist", StringComparison.Ordinal) >= 0) return AILoc.T("status.combat_assist");
+        if (raw.IndexOf("Idle", StringComparison.Ordinal) >= 0) return AILoc.T("status.idle");
         if (raw.IndexOf("Offline", StringComparison.OrdinalIgnoreCase) >= 0) return AILoc.T("status.offline");
         return raw;
     }
 
+    private bool DrawHudMemberButton(Rect rect, AIAgent ag, bool selected, bool isSteward)
+    {
+        string disp = AILoc.TruncateSafe(ag.DisplayName, 12);
+        if (!isSteward)
+            return Button(rect, disp, selected);
+
+        bool clicked = GUI.Button(rect, GUIContent.none, _button);
+        Rect inner = new Rect(rect.x + 2f, rect.y, Mathf.Max(4f, rect.width - 4f), rect.height);
+        AICompactFont.DrawFittedStewardLabel(inner, "\u2302", AmberColor, disp, selected ? MintColor : Color.white, TextAnchor.MiddleCenter, 9);
+        return clicked;
+    }
+
     private void DrawPanel()
     {
-        if (_button == null) _button = new GUIStyle(GUI.skin.button) { padding = new RectOffset(0, 0, 0, 0) };
+        if (_button == null)
+        {
+            _button = new GUIStyle(GUI.skin.button)
+            {
+                padding = new RectOffset(2, 2, 0, 0),
+                wordWrap = false,
+                clipping = TextClipping.Clip
+            };
+        }
         Rect bar = Bar;
         HandleDrag(bar, ShowPanel ? Panel : Rect.zero);
         bar = Bar;
         FillRect(bar, new Color(.08f, .06f, .04f, .94f));
         DrawBorder(bar, new Color(.48f, .35f, .20f, .9f), 1f);
-        // Sleek drag grip on the left side of the tab bar (R-Click resets position)
         Rect grip = new Rect(bar.x + 2, bar.y + 3, 18, 22);
         FillRect(grip, new Color(.22f, .16f, .09f, .95f));
         Label(new Rect(grip.x + 3, grip.y + 3, 14, 16), "::", new Color(.78f, .64f, .44f));
-        // Compact hide/fold button next to grip (saves hudEnabled=false; TAB still overrides visibility)
         Rect hideBtn = new Rect(bar.x + 22, bar.y + 3, 16, 22);
         if (Button(hideBtn, HudEnabled ? "-" : "+", !HudEnabled))
         {
@@ -293,7 +318,8 @@ internal sealed class AIInfoPanel : MonoBehaviour
         {
             var ag = AIAgent.All[i];
             Rect r = new Rect(tabsX + i * (bw + 2f), bar.y + 3, bw, 22);
-            if (Button(r, AILoc.TruncateSafe(ag.DisplayName, 7), _selected == i))
+            bool isSteward = AICombatCommander.IsBaseSteward(ag);
+            if (DrawHudMemberButton(r, ag, _selected == i, isSteward))
             {
                 _selected = _selected == i ? -1 : i;
                 ResetSubModes();
@@ -302,7 +328,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 _snapshot = new AIInfoSnapshot { Status = AILoc.T("ui.loading_info") };
                 _refreshAt = 0;
             }
-            // Compact HP bar along the bottom edge of each online companion's tab button
             Entity ce = AIPlayerSpikeMod.ServerPlayerOf(ag);
             if (AIPlayerSpikeMod.IsJoined(ag) && ReadCompanionHpValues(ce, out int chp, out int cmax) && cmax > 0)
             {
@@ -314,7 +339,11 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
         Rect cfgBtn = new Rect(tabsX + memberW + 2f, bar.y + 3, cfgW, 22);
-        if (Button(cfgBtn, AILoc.T("ui.cfg"), _selected == SettingsIndex))
+        bool cfgAlert = AIBaseSteward.HasAnyShortage();
+        bool cfgClicked = cfgAlert && _selected != SettingsIndex
+            ? ButtonColored(cfgBtn, AILoc.T("ui.cfg") + "!", AmberColor)
+            : Button(cfgBtn, AILoc.T("ui.cfg"), _selected == SettingsIndex);
+        if (cfgClicked)
         {
             _selected = _selected == SettingsIndex ? -1 : SettingsIndex;
             ResetSubModes();
@@ -335,11 +364,13 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
 
         var agent = AIAgent.All[_selected];
+        bool agentSteward = AICombatCommander.IsBaseSteward(agent);
+        string titlePrefix = agentSteward ? "\u2302 " : "";
         string headerTitle = AIAppearanceHelper.HasCustomName(agent)
-            ? $"{agent.DisplayName} ({agent.Name})"
-            : AILoc.F("ui.info_fmt", agent.DisplayName);
+            ? $"{titlePrefix}{agent.DisplayName} ({agent.Name})"
+            : (agentSteward ? $"\u2302 {agent.DisplayName}" : AILoc.F("ui.info_fmt", agent.DisplayName));
         float titleW = Mathf.Min(Width - 172f, Mathf.Max(40f, AICompactFont.TextWidth(headerTitle) + 4f));
-        Label(new Rect(panel.x + 10, panel.y + 6, titleW, 20), headerTitle, Color.white);
+        Label(new Rect(panel.x + 10, panel.y + 6, titleW, 20), headerTitle, agentSteward ? AmberColor : Color.white);
         _editBtnRect = new Rect(panel.x + 12 + titleW, panel.y + 5, 24, 20);
         if (Button(_editBtnRect, "\u270E", _renaming))
         {
@@ -403,7 +434,8 @@ internal sealed class AIInfoPanel : MonoBehaviour
         else
         {
             bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
-            Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 16), showNotice ? _equipNotice : LocalStatus(_snapshot.Status), showNotice ? new Color(.4f, 1f, .75f) : new Color(.78f, .74f, .64f));
+            Color statusCol = showNotice ? MintColor : (agentSteward ? AmberColor : new Color(.78f, .74f, .64f));
+            Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 16), showNotice ? _equipNotice : LocalStatus(_snapshot.Status, agent), statusCol);
         }
 
         bool active = AIPlayerSpikeMod.IsActive(agent);
@@ -442,15 +474,14 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
 
-        bool combatOn = AICombatCommander.ModeText(agent).StartsWith("CombatAssist");
+        bool combatOn = AICombatCommander.ModeOf(agent) == AICombatCommander.CompanionMode.CombatAssist;
         bool mineOn = AICombatCommander.IsMiningAssist(agent);
         bool forageOn = AICombatCommander.IsForageAssist(agent);
         bool fishOn = AICombatCommander.IsFishingAssist(agent);
-        float ay = panel.yMax - 28;     // bottom row
-        float ay1 = ay - 26;            // top row
+        float ay = panel.yMax - 28;
+        float ay1 = ay - 26;
         string onWord = AILoc.T("ui.state_on");
         string offWord = AILoc.T("ui.state_off");
-        // 2 rows x 3 buttons, 96px each at x = 8 / 107 / 206 -> fits Width = 310px
         if (Button(new Rect(panel.x + 8, ay1, 96, 22), AILoc.F("ui.mine_fmt", mineOn ? onWord : offWord), mineOn))
         {
             AICombatCommander.SetMiningAssist(!mineOn, agent);
@@ -466,7 +497,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             AICombatCommander.SetFishingAssist(!fishOn, agent);
             _refreshAt = 0;
         }
-        // Bottom row: Spawn/Dismiss | Fight/Stop | Recall
         if (Button(new Rect(panel.x + 8, ay, 96, 22), active ? AILoc.T("ui.dismiss") : AILoc.T("ui.spawn"), active))
         {
             if (active) AIPlayerSpikeMod.DismissFromUi(_server, agent);
@@ -474,12 +504,26 @@ internal sealed class AIInfoPanel : MonoBehaviour
             _equipSlotIndex = -1;
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 107, ay, 96, 22), joined ? (combatOn ? AILoc.T("ui.stop") : AILoc.T("ui.fight")) : AILoc.T("ui.offline"), joined && combatOn))
+        Rect midBtn = new Rect(panel.x + 107, ay, 96, 22);
+        if (agentSteward)
         {
-            if (joined)
+            DrawBorder(midBtn, AmberColor, 1.4f);
+            if (ButtonColored(midBtn, AILoc.T("ui.pull_to_party"), AmberColor))
             {
-                AIPlayerSpikeMod.SetCombatFromUi(_server, agent, !combatOn);
+                AIPlayerSpikeMod.SetStewardFromUi(_server, agent, false);
+                ShowNotice(AILoc.F("notice.steward_off_fmt", agent.DisplayName));
                 _refreshAt = 0;
+            }
+        }
+        else
+        {
+            if (Button(midBtn, joined ? (combatOn ? AILoc.T("ui.stop") : AILoc.T("ui.fight")) : AILoc.T("ui.offline"), joined && combatOn))
+            {
+                if (joined)
+                {
+                    AIPlayerSpikeMod.SetCombatFromUi(_server, agent, !combatOn);
+                    _refreshAt = 0;
+                }
             }
         }
         if (Button(new Rect(panel.x + 206, ay, 96, 22), AILoc.T("ui.recall")))
@@ -488,7 +532,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             ShowNotice(n > 0 ? AILoc.F("notice.recalling_fmt", n) : AILoc.T("notice.no_online_recall"));
         }
 
-        // Draw cursor + dragged item icon ON TOP of the IMGUI panel so it never disappears behind our window!
         DrawCursorOverlay(bar, panel);
     }
 
@@ -498,8 +541,8 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private bool ButtonColored(Rect rect, string text, Color textColor)
     {
         bool clicked = GUI.Button(rect, GUIContent.none, _button);
-        float w = AICompactFont.TextWidth(text);
-        Label(new Rect(rect.x + Mathf.Max(2, (rect.width - w) / 2), rect.y, rect.width - 4, rect.height), text, textColor);
+        Rect inner = new Rect(rect.x + 2f, rect.y, Mathf.Max(4f, rect.width - 4f), rect.height);
+        AICompactFont.DrawFitted(inner, text, textColor, TextAnchor.MiddleCenter, 9);
         return clicked;
     }
 
@@ -533,7 +576,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         int online = 0;
         for (int i = 0; i < AIAgent.All.Length; i++) if (AIPlayerSpikeMod.IsJoined(AIAgent.All[i])) online++;
 
-        // Header: Title (8..112) | Lang Switch (114..198, L-click cycle / R-click Auto) | Online Count (201..280) | Close X (282..304)
         Label(new Rect(panel.x + 8, panel.y + 6, 104, 20), AILoc.T("ui.party_settings"), Color.white);
         Rect langRect = new Rect(panel.x + 114, panel.y + 5, 84, 20);
         _langBtnRect = langRect;
@@ -550,21 +592,59 @@ internal sealed class AIInfoPanel : MonoBehaviour
             _refreshAt = 0;
         }
         Label(new Rect(panel.x + 201, panel.y + 6, 79, 20), AILoc.F("ui.online_fmt", online, AIAgent.All.Length), online > 0 ? MintColor : new Color(.78f, .74f, .64f));
-        if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; _equipSlotIndex = -1; return; }
+        if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; ResetSubModes(); return; }
 
+        Rect partyTabRect = new Rect(panel.x + 8, panel.y + 29, 145, 22);
+        Rect baseTabRect = new Rect(panel.x + 157, panel.y + 29, 145, 22);
+        bool baseShortage = AIBaseSteward.HasAnyShortage();
+        string baseTabText = AILoc.T("ui.cfg_tab_base") + (baseShortage ? " \u26A0" : "");
+
+        if (Button(partyTabRect, AILoc.T("ui.cfg_tab_party"), _cfgSubTab == 0))
+        {
+            _cfgSubTab = 0;
+            _editingStockQuota = false;
+            _pinConfirmUntil = 0f;
+            _coreResetConfirmUntil = 0f;
+        }
+        if (_cfgSubTab != 1 && baseShortage)
+        {
+            DrawBorder(baseTabRect, AmberColor, 1.3f);
+            if (ButtonColored(baseTabRect, baseTabText, AmberColor))
+            {
+                _cfgSubTab = 1;
+                _editingStockQuota = false;
+                _pinConfirmUntil = 0f;
+                _coreResetConfirmUntil = 0f;
+            }
+        }
+        else if (Button(baseTabRect, baseTabText, _cfgSubTab == 1))
+        {
+            _cfgSubTab = 1;
+            _editingStockQuota = false;
+            _pinConfirmUntil = 0f;
+            _coreResetConfirmUntil = 0f;
+        }
+
+        if (_cfgSubTab == 1)
+            DrawBaseStewardSubTab(panel);
+        else
+            DrawPartySettingsSubTab(panel);
+    }
+
+    private void DrawPartySettingsSubTab(Rect panel)
+    {
         bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
-        Label(new Rect(panel.x + 10, panel.y + 28, Width - 20, 16), showNotice ? _equipNotice : AILoc.T("ui.saved_auto"), showNotice ? MintColor : new Color(.78f, .74f, .64f));
+        Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 15), showNotice ? _equipNotice : AILoc.T("ui.saved_auto"), showNotice ? MintColor : new Color(.78f, .74f, .64f));
 
-        // Section 1: Master Assist Toggles (3 x 96px at x = 8 / 107 / 206) + Chat & Teach buttons
-        Label(new Rect(panel.x + 10, panel.y + 52, 112, 16), AILoc.T("ui.master_header"), new Color(.90f, .80f, .60f));
-        if (Button(new Rect(panel.x + 124, panel.y + 48, 80, 20), AILoc.F("ui.teach_btn", AIBanter.GetRuleCount())))
+        Label(new Rect(panel.x + 10, panel.y + 73, 112, 16), AILoc.T("ui.master_header"), new Color(.90f, .80f, .60f));
+        if (Button(new Rect(panel.x + 124, panel.y + 70, 80, 20), AILoc.F("ui.teach_btn", AIBanter.GetRuleCount())))
         {
             _teachingChatter = true;
             _teachListPage = 0;
             return;
         }
         bool chatOn = AIBanter.IsEnabled;
-        if (Button(new Rect(panel.x + 206, panel.y + 48, 96, 20), AILoc.F("ui.chat_fmt", AILoc.T(chatOn ? "ui.state_on" : "ui.state_off")), chatOn))
+        if (Button(new Rect(panel.x + 206, panel.y + 70, 96, 20), AILoc.F("ui.chat_fmt", AILoc.T(chatOn ? "ui.state_on" : "ui.state_off")), chatOn))
         {
             AIBanter.SetEnabled(!chatOn);
             ShowNotice(AIBanter.IsEnabled ? AILoc.T("notice.chat_on") : AILoc.T("notice.chat_off"));
@@ -572,120 +652,432 @@ internal sealed class AIInfoPanel : MonoBehaviour
         string mState = MasterToggleState(AIAgent_Mine, out bool mAllOn, out Color mCol);
         string fState = MasterToggleState(AIAgent_Food, out bool fAllOn, out Color fCol);
         string fiState = MasterToggleState(AIAgent_Fish, out bool fiAllOn, out Color fiCol);
-        if (ButtonColored(new Rect(panel.x + 8, panel.y + 70, 96, 24), AILoc.F("ui.all_mine_fmt", mState), mCol))
+        if (ButtonColored(new Rect(panel.x + 8, panel.y + 93, 96, 22), AILoc.F("ui.all_mine_fmt", mState), mCol))
         {
             bool next = !mAllOn;
             for (int i = 0; i < AIAgent.All.Length; i++) AICombatCommander.SetMiningAssist(next, AIAgent.All[i]);
             ShowNotice(AILoc.F("ui.all_mine_fmt", next ? AILoc.T("ui.state_on") : AILoc.T("ui.state_off")));
         }
-        if (ButtonColored(new Rect(panel.x + 107, panel.y + 70, 96, 24), AILoc.F("ui.all_food_fmt", fState), fCol))
+        if (ButtonColored(new Rect(panel.x + 107, panel.y + 93, 96, 22), AILoc.F("ui.all_food_fmt", fState), fCol))
         {
             bool next = !fAllOn;
             for (int i = 0; i < AIAgent.All.Length; i++) AICombatCommander.SetForageAssist(next, AIAgent.All[i]);
             ShowNotice(AILoc.F("ui.all_food_fmt", next ? AILoc.T("ui.state_on") : AILoc.T("ui.state_off")));
         }
-        if (ButtonColored(new Rect(panel.x + 206, panel.y + 70, 96, 24), AILoc.F("ui.all_fish_fmt", fiState), fiCol))
+        if (ButtonColored(new Rect(panel.x + 206, panel.y + 93, 96, 22), AILoc.F("ui.all_fish_fmt", fiState), fiCol))
         {
             bool next = !fiAllOn;
             for (int i = 0; i < AIAgent.All.Length; i++) AICombatCommander.SetFishingAssist(next, AIAgent.All[i]);
             ShowNotice(AILoc.F("ui.all_fish_fmt", next ? AILoc.T("ui.state_on") : AILoc.T("ui.state_off")));
         }
 
-        FillRect(new Rect(panel.x + 8, panel.y + 104, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
+        FillRect(new Rect(panel.x + 8, panel.y + 120, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
 
-        // Section 2: Per-Companion Quick Matrix (4 rows x 5 buttons)
-        Label(new Rect(panel.x + 10, panel.y + 112, Width - 20, 16), AILoc.T("ui.matrix_header"), new Color(.90f, .80f, .60f));
+        Label(new Rect(panel.x + 10, panel.y + 125, Width - 20, 15), AILoc.T("ui.matrix_header"), new Color(.90f, .80f, .60f));
         for (int i = 0; i < AIAgent.All.Length; i++)
         {
             var ag = AIAgent.All[i];
-            float ry = panel.y + 134 + i * 38;
+            float ry = panel.y + 143 + i * 34;
             bool active = AIPlayerSpikeMod.IsActive(ag);
             bool joined = AIPlayerSpikeMod.IsJoined(ag);
-            bool combatOn = AICombatCommander.ModeText(ag).StartsWith("CombatAssist");
+            bool stewardOn = AICombatCommander.IsBaseSteward(ag);
+            bool combatOn = AICombatCommander.ModeOf(ag) == AICombatCommander.CompanionMode.CombatAssist;
             bool mineOn = AICombatCommander.IsMiningAssist(ag);
             bool foodOn = AICombatCommander.IsForageAssist(ag);
             bool fishOn = AICombatCommander.IsFishingAssist(ag);
 
-            Label(new Rect(panel.x + 8, ry + 5, 56, 18), AILoc.TruncateSafe(ag.DisplayName, 7), joined ? MintColor : new Color(.78f, .74f, .64f));
+            string rowName = stewardOn ? ("\u2302" + AILoc.TruncateSafe(ag.DisplayName, 12)) : AILoc.TruncateSafe(ag.DisplayName, 12);
+            Color rowCol = stewardOn ? AmberColor : (joined ? MintColor : new Color(.78f, .74f, .64f));
+            AICompactFont.DrawFitted(new Rect(panel.x + 8, ry + 4, 58, 18), rowName, rowCol, TextAnchor.MiddleLeft, 9);
 
-            if (Button(new Rect(panel.x + 66, ry, 44, 26), active ? AILoc.T("ui.off_short") : AILoc.T("ui.join_short"), active))
+            if (Button(new Rect(panel.x + 66, ry, 44, 25), active ? AILoc.T("ui.off_short") : AILoc.T("ui.join_short"), active))
             {
                 if (active) AIPlayerSpikeMod.DismissFromUi(_server, ag);
                 else AIPlayerSpikeMod.SpawnFromUi(ag);
                 _refreshAt = 0;
             }
-            if (Button(new Rect(panel.x + 113, ry, 48, 26), combatOn ? AILoc.T("ui.stop") : AILoc.T("ui.fight"), joined && combatOn))
+            Rect modeRect = new Rect(panel.x + 113, ry, 48, 25);
+            if (stewardOn)
+            {
+                if (ButtonColored(modeRect, AILoc.T("ui.pull_short"), AmberColor))
+                {
+                    AIPlayerSpikeMod.SetStewardFromUi(_server, ag, false);
+                    ShowNotice(AILoc.F("notice.steward_off_fmt", ag.DisplayName));
+                    _refreshAt = 0;
+                }
+            }
+            else if (Button(modeRect, combatOn ? AILoc.T("ui.stop") : AILoc.T("ui.fight"), joined && combatOn))
             {
                 if (joined) { AIPlayerSpikeMod.SetCombatFromUi(_server, ag, !combatOn); _refreshAt = 0; }
             }
-            if (Button(new Rect(panel.x + 164, ry, 44, 26), AILoc.T("ui.mine_short"), mineOn))
+            if (Button(new Rect(panel.x + 164, ry, 44, 25), AILoc.T("ui.mine_short"), mineOn))
                 AICombatCommander.SetMiningAssist(!mineOn, ag);
-            if (Button(new Rect(panel.x + 211, ry, 44, 26), AILoc.T("ui.food_short"), foodOn))
+            if (Button(new Rect(panel.x + 211, ry, 44, 25), AILoc.T("ui.food_short"), foodOn))
                 AICombatCommander.SetForageAssist(!foodOn, ag);
-            if (Button(new Rect(panel.x + 258, ry, 44, 26), AILoc.T("ui.fish_short"), fishOn))
+            if (Button(new Rect(panel.x + 258, ry, 44, 25), AILoc.T("ui.fish_short"), fishOn))
                 AICombatCommander.SetFishingAssist(!fishOn, ag);
         }
 
-        FillRect(new Rect(panel.x + 8, panel.y + 288, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
+        FillRect(new Rect(panel.x + 8, panel.y + 281, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
 
-        // Quick Stack All + Auto-Perk All (+N) side by side (144px each, 6px gap at x = 8 / 158)
-        if (ButtonColored(new Rect(panel.x + 8, panel.y + 298, 144, 24), AILoc.T("ui.quick_stack_all"), MintColor))
+        if (ButtonColored(new Rect(panel.x + 8, panel.y + 287, 144, 23), AILoc.T("ui.quick_stack_all"), MintColor))
         {
             ShowNotice(AISmartQuickStack.QuickStackAll(_server));
             _refreshAt = 0;
         }
         int partyPts = AISkillTalentHelper.GetPartyAvailablePoints(_server);
         string perkBtnLabel = partyPts > 0 ? AILoc.F("ui.auto_perk_all_fmt", partyPts) : AILoc.T("ui.auto_perk_all_zero");
-        if (ButtonColored(new Rect(panel.x + 158, panel.y + 298, 144, 24), perkBtnLabel, partyPts > 0 ? MintColor : Color.white))
+        if (ButtonColored(new Rect(panel.x + 158, panel.y + 287, 144, 23), perkBtnLabel, partyPts > 0 ? MintColor : Color.white))
         {
             string res = AISkillTalentHelper.AutoAllocateParty(_server, out int totalSpent);
             ShowNotice(totalSpent > 0 ? res : AILoc.T("notice.no_unspent_perks"));
             _refreshAt = 0;
         }
 
-        FillRect(new Rect(panel.x + 8, panel.y + 330, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
+        FillRect(new Rect(panel.x + 8, panel.y + 315, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
 
-        // Section 3: Party Batch Actions (2 rows x 3 buttons, 96px wide at x = 8 / 107 / 206)
-        Label(new Rect(panel.x + 10, panel.y + 338, Width - 20, 16), AILoc.T("ui.batch_header"), new Color(.90f, .80f, .60f));
-        float row1Y = panel.yMax - 56;
-        float row2Y = panel.yMax - 28;
-        if (Button(new Rect(panel.x + 8, row1Y, 96, 24), AILoc.T("ui.spawn_all")))
+        Label(new Rect(panel.x + 10, panel.y + 320, Width - 20, 15), AILoc.T("ui.batch_header"), new Color(.90f, .80f, .60f));
+        float row1Y = panel.yMax - 54;
+        float row2Y = panel.yMax - 27;
+        if (Button(new Rect(panel.x + 8, row1Y, 96, 23), AILoc.T("ui.spawn_all")))
         {
             for (int i = 0; i < AIAgent.All.Length; i++)
                 if (!AIPlayerSpikeMod.IsActive(AIAgent.All[i])) AIPlayerSpikeMod.SpawnFromUi(AIAgent.All[i]);
             ShowNotice(AILoc.T("notice.spawning_all"));
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 107, row1Y, 96, 24), AILoc.T("ui.fight_all")))
+        if (Button(new Rect(panel.x + 107, row1Y, 96, 23), AILoc.T("ui.fight_all")))
         {
             for (int i = 0; i < AIAgent.All.Length; i++)
-                if (AIPlayerSpikeMod.IsJoined(AIAgent.All[i])) AIPlayerSpikeMod.SetCombatFromUi(_server, AIAgent.All[i], true);
+            {
+                var ag = AIAgent.All[i];
+                if (AIPlayerSpikeMod.IsJoined(ag) && !AICombatCommander.IsBaseSteward(ag))
+                    AIPlayerSpikeMod.SetCombatFromUi(_server, ag, true);
+            }
             ShowNotice(AILoc.T("notice.all_fight"));
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 206, row1Y, 96, 24), AILoc.T("ui.stop_all")))
+        if (Button(new Rect(panel.x + 206, row1Y, 96, 23), AILoc.T("ui.stop_all")))
         {
             for (int i = 0; i < AIAgent.All.Length; i++)
-                if (AIPlayerSpikeMod.IsJoined(AIAgent.All[i])) AIPlayerSpikeMod.SetCombatFromUi(_server, AIAgent.All[i], false);
+            {
+                var ag = AIAgent.All[i];
+                if (AIPlayerSpikeMod.IsJoined(ag) && !AICombatCommander.IsBaseSteward(ag))
+                    AIPlayerSpikeMod.SetCombatFromUi(_server, ag, false);
+            }
             ShowNotice(AILoc.T("notice.all_stop"));
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 8, row2Y, 96, 24), AILoc.T("ui.dismiss_all")))
+        if (Button(new Rect(panel.x + 8, row2Y, 96, 23), AILoc.T("ui.dismiss_all")))
         {
             for (int i = 0; i < AIAgent.All.Length; i++)
                 if (AIPlayerSpikeMod.IsActive(AIAgent.All[i])) AIPlayerSpikeMod.DismissFromUi(_server, AIAgent.All[i]);
             ShowNotice(AILoc.T("notice.dismissing_all"));
             _refreshAt = 0;
         }
-        if (Button(new Rect(panel.x + 107, row2Y, 96, 24), AILoc.T("ui.recall_all")))
+        if (Button(new Rect(panel.x + 107, row2Y, 96, 23), AILoc.T("ui.recall_all")))
         {
             int n = AICombatCommander.RecallAll(_server);
             ShowNotice(n > 0 ? AILoc.F("notice.recalling_fmt", n) : AILoc.T("notice.no_online_recall"));
         }
-        if (Button(new Rect(panel.x + 206, row2Y, 96, 24), AILoc.T("ui.reset_hud")))
+        if (Button(new Rect(panel.x + 206, row2Y, 96, 23), AILoc.T("ui.reset_hud")))
         {
             ResetHudPosition();
         }
+    }
+
+    // Base Steward Management Sub-Tab inside Cfg (310 x 418) — Steps 1, 2 & 3 (Farm | Smelt | Cook + Sweep | Wood | Stack)
+    private void DrawBaseStewardSubTab(Rect panel)
+    {
+        if (_editingStockQuota)
+        {
+            DrawStockQuotaSubPage(panel);
+            return;
+        }
+
+        bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
+        Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 15),
+            showNotice ? _equipNotice : AILoc.T("ui.steward_sub"),
+            showNotice ? MintColor : new Color(.78f, .74f, .64f));
+
+        // 1. Base Pin Coordinates + 2-Step Confirm [Pin Base Here] + [Core] Reset
+        int2 pin = AIBaseSteward.GetBasePin(_server, out bool isCustomPin);
+        int distTiles = 0;
+        int2 hostTile = int2.zero;
+        bool hasHostPos = false;
+        if (_server != null && _server.IsCreated && AIBody.TryHostPosition(_server, out float3 hPos))
+        {
+            hasHostPos = true;
+            hostTile = AIBody.TileOf(hPos);
+            distTiles = Mathf.RoundToInt(math.distance(hPos.xz, (float2)pin));
+        }
+
+        Label(new Rect(panel.x + 10, panel.y + 72, 226, 17), AILoc.F("ui.base_pin_fmt", pin.x, pin.y, distTiles), AmberColor);
+        if (isCustomPin)
+        {
+            bool coreArmed = Time.unscaledTime < _coreResetConfirmUntil;
+            Rect coreBtn = new Rect(panel.x + 240, panel.y + 71, 62, 19);
+            if (coreArmed) DrawBorder(coreBtn, AmberColor, 1.3f);
+            if (ButtonColored(coreBtn, AILoc.T(coreArmed ? "ui.base_core_confirm" : "ui.base_core_btn"), coreArmed ? AmberColor : Color.white))
+            {
+                if (coreArmed)
+                {
+                    _coreResetConfirmUntil = 0f;
+                    AIBaseSteward.ResetBasePinToCore(_server);
+                    ShowNotice(AILoc.T("notice.base_reset_core"));
+                }
+                else
+                {
+                    _coreResetConfirmUntil = Time.unscaledTime + 4f;
+                    _pinConfirmUntil = 0f;
+                }
+            }
+        }
+
+        bool pinArmed = Time.unscaledTime < _pinConfirmUntil;
+        Rect pinBtn = new Rect(panel.x + 8, panel.y + 93, Width - 16, 22);
+        if (pinArmed)
+        {
+            int secsLeft = Mathf.Max(1, Mathf.CeilToInt(_pinConfirmUntil - Time.unscaledTime));
+            DrawBorder(pinBtn, AmberColor, 1.8f);
+            if (ButtonColored(pinBtn, AILoc.F("ui.pin_base_confirm_fmt", secsLeft), AmberColor))
+            {
+                _pinConfirmUntil = 0f;
+                if (hasHostPos)
+                {
+                    AIBaseSteward.SetBasePin(_server, hostTile.x, hostTile.y);
+                    ShowNotice(AILoc.F("notice.base_pinned_fmt", hostTile.x, hostTile.y));
+                }
+            }
+        }
+        else
+        {
+            if (Button(pinBtn, AILoc.T("ui.pin_base_here")))
+            {
+                _pinConfirmUntil = Time.unscaledTime + 4.0f;
+                _coreResetConfirmUntil = 0f;
+            }
+        }
+
+        // Base Radius Selector: [16 | 24 | 32 tiles]
+        int curRad = AIBaseSteward.GetBaseRadius();
+        Label(new Rect(panel.x + 10, panel.y + 121, 98, 18), AILoc.T("ui.base_radius"), new Color(.90f, .80f, .60f));
+        int[] radOptions = { 16, 24, 32 };
+        for (int ri = 0; ri < 3; ri++)
+        {
+            int radVal = radOptions[ri];
+            Rect rr = new Rect(panel.x + 110 + ri * 65, panel.y + 119, 62, 21);
+            if (Button(rr, AILoc.F("ui.radius_tiles_fmt", radVal), curRad == radVal))
+            {
+                AIBaseSteward.SetBaseRadius(radVal);
+                ShowNotice(AILoc.F("notice.base_radius_fmt", radVal));
+            }
+        }
+
+        // Automatic Shortage Warning / Base Facility Overview Banner
+        AIBaseSteward.GetShortageBanner(_server, out bool hasWarn, out string warnLine1, out string warnLine2);
+        Rect banner = new Rect(panel.x + 8, panel.y + 144, Width - 16, 38);
+        FillRect(banner, hasWarn ? new Color(.25f, .14f, .05f, .96f) : new Color(.10f, .16f, .12f, .94f));
+        DrawBorder(banner, hasWarn ? AmberColor : new Color(.35f, .62f, .46f, .85f), hasWarn ? 1.6f : 1f);
+        Label(new Rect(banner.x + 6, banner.y + 3, banner.width - 12, 16), AILoc.TruncateSafe(warnLine1, 40), hasWarn ? AmberColor : MintColor);
+        Label(new Rect(banner.x + 6, banner.y + 20, banner.width - 12, 16), AILoc.TruncateSafe(warnLine2, 46), hasWarn ? new Color(1f, .93f, .80f) : new Color(.82f, .78f, .68f));
+
+        // 6 Steward Job Switches in 2 tidy 3-column rows (96 + 3 + 96 + 3 + 96 = 294px):
+        // Row 1: Farm | Smelt | Cook
+        // Row 2: Sweep (Ranch & Drops) | Wood (Safe Wood Harvest) | Stack (Quick Stack)
+        string onW = AILoc.T("ui.state_on");
+        string offW = AILoc.T("ui.state_off");
+        bool farmOn = AIBaseSteward.FarmEnabled;
+        bool smeltOn = AIBaseSteward.SmeltEnabled;
+        bool cookOn = AIBaseSteward.CookEnabled;
+        bool sweepOn = AIBaseSteward.SweepEnabled;
+        bool woodOn = AIBaseSteward.WoodEnabled;
+        bool stackOn = AIBaseSteward.StackEnabled;
+
+        if (Button(new Rect(panel.x + 8, panel.y + 186, 96, 20), AILoc.F("ui.task_farm_fmt", farmOn ? onW : offW), farmOn))
+            AIBaseSteward.SetFarmEnabled(!farmOn);
+        if (Button(new Rect(panel.x + 107, panel.y + 186, 96, 20), AILoc.F("ui.task_smelt_fmt", smeltOn ? onW : offW), smeltOn))
+            AIBaseSteward.SetSmeltEnabled(!smeltOn);
+        if (Button(new Rect(panel.x + 206, panel.y + 186, 96, 20), AILoc.F("ui.task_cook_fmt", cookOn ? onW : offW), cookOn))
+            AIBaseSteward.SetCookEnabled(!cookOn);
+
+        if (Button(new Rect(panel.x + 8, panel.y + 208, 96, 20), AILoc.F("ui.task_sweep_fmt", sweepOn ? onW : offW), sweepOn))
+            AIBaseSteward.SetSweepEnabled(!sweepOn);
+        if (Button(new Rect(panel.x + 107, panel.y + 208, 96, 20), AILoc.F("ui.task_wood_fmt", woodOn ? onW : offW), woodOn))
+            AIBaseSteward.SetWoodEnabled(!woodOn);
+        if (Button(new Rect(panel.x + 206, panel.y + 208, 96, 20), AILoc.F("ui.task_stack_fmt", stackOn ? onW : offW), stackOn))
+            AIBaseSteward.SetStackEnabled(!stackOn);
+
+        FillRect(new Rect(panel.x + 8, panel.y + 232, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
+
+        // Per-Companion Steward Roster (4 rows)
+        Label(new Rect(panel.x + 10, panel.y + 236, 204, 15), AILoc.T("ui.steward_roster_hdr"), new Color(.90f, .80f, .60f));
+        Rect quotaBtnRect = new Rect(panel.xMax - 92, panel.y + 234, 84, 18);
+        bool anyCapPaused = AIBaseSteward.HasAnyCapPaused();
+        bool quotaClicked = anyCapPaused
+            ? ButtonColored(quotaBtnRect, AILoc.T("ui.quota_btn"), AmberColor)
+            : Button(quotaBtnRect, AILoc.T("ui.quota_btn"));
+        if (quotaClicked)
+        {
+            _editingStockQuota = true;
+            _pinConfirmUntil = 0f;
+            _coreResetConfirmUntil = 0f;
+        }
+        for (int i = 0; i < AIAgent.All.Length; i++)
+        {
+            var ag = AIAgent.All[i];
+            Rect row = new Rect(panel.x + 8, panel.y + 253 + i * 31, Width - 16, 27);
+            bool isSteward = AICombatCommander.IsBaseSteward(ag);
+            bool isJoined = AIPlayerSpikeMod.IsJoined(ag);
+
+            FillRect(row, isSteward ? new Color(.24f, .18f, .08f, .94f) : new Color(.18f, .13f, .07f, .90f));
+            DrawBorder(row, isSteward ? AmberColor : new Color(.44f, .32f, .19f, .75f), isSteward ? 1.4f : 1f);
+
+            string nameText = (isSteward ? "\u2302" : "") + AILoc.TruncateSafe(ag.DisplayName, 12);
+            Color nameCol = isSteward ? AmberColor : (isJoined ? MintColor : new Color(.75f, .70f, .60f));
+            AICompactFont.DrawFitted(new Rect(row.x + 6, row.y + 4, 82, 18), nameText, nameCol, TextAnchor.MiddleLeft, 9);
+
+            string taskStatus = AILoc.TruncateSafe(AIBaseSteward.GetCompanionStatusShort(ag), 16);
+            Label(new Rect(row.x + 90, row.y + 4, 114, 18), taskStatus, isSteward ? Color.white : new Color(.80f, .75f, .65f));
+
+            Rect actBtn = new Rect(row.xMax - 86, row.y + 3, 82, 21);
+            if (isSteward)
+            {
+                if (ButtonColored(actBtn, AILoc.T("ui.pull_to_party"), AmberColor))
+                {
+                    AIPlayerSpikeMod.SetStewardFromUi(_server, ag, false);
+                    ShowNotice(AILoc.F("notice.steward_off_fmt", ag.DisplayName));
+                    _refreshAt = 0;
+                }
+            }
+            else
+            {
+                if (Button(actBtn, AILoc.T("ui.assign_steward")))
+                {
+                    AIPlayerSpikeMod.SetStewardFromUi(_server, ag, true);
+                    ShowNotice(AILoc.F("notice.steward_on_fmt", ag.DisplayName));
+                    _refreshAt = 0;
+                }
+            }
+        }
+
+        // Bottom Steward Batch Row: [Warp Stewards to Base] | [All Join Party]
+        float botY = panel.yMax - 28;
+        if (Button(new Rect(panel.x + 8, botY, 144, 23), AILoc.T("ui.recall_stewards")))
+        {
+            int n = AIBaseSteward.RecallAllStewardsToBase(_server);
+            ShowNotice(n > 0 ? AILoc.F("notice.stewards_recalled_fmt", n) : AILoc.T("notice.no_stewards"));
+        }
+        if (ButtonColored(new Rect(panel.x + 158, botY, 144, 23), AILoc.T("ui.return_all_party"), AmberColor))
+        {
+            int n = AICombatCommander.ReturnAllStewardsToParty(_server);
+            ShowNotice(n > 0 ? AILoc.F("notice.all_returned_party_fmt", n) : AILoc.T("notice.no_stewards"));
+            _refreshAt = 0;
+        }
+    }
+
+    private void DrawStockQuotaRow(Rect panel, float y, string labelKey, int liveCount, int capVal, bool isPaused, int step, int shiftStep, int maxVal, Action<int> setter)
+    {
+        Rect row = new Rect(panel.x + 8, y, 294, 24);
+        FillRect(row, new Color(.18f, .13f, .07f, .90f));
+        DrawBorder(row, isPaused ? AmberColor : new Color(.44f, .32f, .19f, .70f), isPaused ? 1.2f : 1f);
+
+        string leftText = $"{AILoc.T(labelKey)} ({liveCount})";
+        Color leftCol = isPaused ? AmberColor : (capVal > 0 ? MintColor : new Color(.92f, .88f, .78f));
+        AICompactFont.DrawFitted(new Rect(row.x + 6, row.y + 2, 174, 20), leftText, leftCol, TextAnchor.MiddleLeft, 9);
+
+        bool shift = Event.current != null && Event.current.shift;
+        int delta = shift ? shiftStep : step;
+
+        if (Button(new Rect(row.xMax - 110, row.y + 2, 22, 20), "<"))
+            setter(Mathf.Clamp(capVal - delta, 0, maxVal));
+
+        string valText = capVal <= 0 ? AILoc.T("ui.quota_inf") : capVal.ToString();
+        AICompactFont.DrawFitted(new Rect(row.xMax - 86, row.y + 2, 62, 20), valText, isPaused ? AmberColor : Color.white, TextAnchor.MiddleCenter, 9);
+
+        if (Button(new Rect(row.xMax - 22, row.y + 2, 22, 20), ">"))
+            setter(Mathf.Clamp(capVal + delta, 0, maxVal));
+    }
+
+    private void DrawStockReserveRow(Rect panel, float y, string labelKey, int val, int step, int shiftStep, int maxVal, Action<int> setter)
+    {
+        Rect row = new Rect(panel.x + 8, y, 294, 24);
+        FillRect(row, new Color(.18f, .13f, .07f, .90f));
+        DrawBorder(row, new Color(.44f, .32f, .19f, .70f), 1f);
+
+        AICompactFont.DrawFitted(new Rect(row.x + 6, row.y + 2, 174, 20), AILoc.T(labelKey), new Color(.92f, .88f, .78f), TextAnchor.MiddleLeft, 9);
+
+        bool shift = Event.current != null && Event.current.shift;
+        int delta = shift ? shiftStep : step;
+
+        if (Button(new Rect(row.xMax - 110, row.y + 2, 22, 20), "<"))
+            setter(Mathf.Clamp(val - delta, 0, maxVal));
+
+        AICompactFont.DrawFitted(new Rect(row.xMax - 86, row.y + 2, 62, 20), val.ToString(), Color.white, TextAnchor.MiddleCenter, 9);
+
+        if (Button(new Rect(row.xMax - 22, row.y + 2, 22, 20), ">"))
+            setter(Mathf.Clamp(val + delta, 0, maxVal));
+    }
+
+    private void DrawStockQuotaSubPage(Rect panel)
+    {
+        AIBaseSteward.RefreshStockSnapshotIfDue(_server);
+
+        if (Button(new Rect(panel.x + 8, panel.y + 54, 56, 20), "< " + AILoc.T("ui.back")))
+        {
+            _editingStockQuota = false;
+            return;
+        }
+        AICompactFont.DrawFitted(new Rect(panel.x + 66, panel.y + 54, 174, 20), AILoc.T("ui.quota_title"), AmberColor, TextAnchor.MiddleCenter, 9);
+        if (Button(new Rect(panel.xMax - 68, panel.y + 54, 60, 20), AILoc.T("ui.reset")))
+        {
+            AIBaseSteward.ResetStockQuotasToDefault();
+            ShowNotice(AILoc.T("notice.quota_reset"));
+        }
+
+        Label(new Rect(panel.x + 10, panel.y + 79, Width - 20, 15), AILoc.T("ui.quota_caps_hdr"), new Color(.90f, .80f, .60f));
+        DrawStockQuotaRow(panel, panel.y + 98, "ui.quota_cook", AIBaseSteward.LiveCookedCount, AIBaseSteward.CapCook, AIBaseSteward.IsCookCapPaused, 10, 50, 500, AIBaseSteward.SetCapCook);
+        DrawStockQuotaRow(panel, panel.y + 124, "ui.quota_plank", AIBaseSteward.LivePlankCount, AIBaseSteward.CapPlank, AIBaseSteward.IsPlankCapPaused, 25, 100, 2000, AIBaseSteward.SetCapPlank);
+        DrawStockQuotaRow(panel, panel.y + 150, "ui.quota_wood", AIBaseSteward.LiveWoodCount, AIBaseSteward.CapWood, AIBaseSteward.IsWoodCapPaused, 50, 200, 3000, AIBaseSteward.SetCapWood);
+        DrawStockQuotaRow(panel, panel.y + 176, "ui.quota_bar", AIBaseSteward.LiveBarCount, AIBaseSteward.CapBar, AIBaseSteward.IsBarCapPaused, 25, 100, 2000, AIBaseSteward.SetCapBar);
+        DrawStockQuotaRow(panel, panel.y + 202, "ui.quota_crop", AIBaseSteward.LiveCropCount, AIBaseSteward.CapCrop, AIBaseSteward.IsCropCapPaused, 25, 100, 2000, AIBaseSteward.SetCapCrop);
+
+        FillRect(new Rect(panel.x + 8, panel.y + 231, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
+
+        Label(new Rect(panel.x + 10, panel.y + 236, Width - 20, 15), AILoc.T("ui.quota_res_hdr"), new Color(.90f, .80f, .60f));
+        DrawStockReserveRow(panel, panel.y + 255, "ui.quota_res_food", AIBaseSteward.ResRawFood, 5, 25, 200, AIBaseSteward.SetResRawFood);
+        DrawStockReserveRow(panel, panel.y + 281, "ui.quota_res_wood", AIBaseSteward.ResRawWood, 10, 50, 500, AIBaseSteward.SetResRawWood);
+
+        bool showNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
+        Rect infoBox = new Rect(panel.x + 8, panel.y + 312, 294, 64);
+        bool anyPaused = AIBaseSteward.HasAnyCapPaused();
+        FillRect(infoBox, anyPaused ? new Color(.26f, .18f, .06f, .92f) : new Color(.14f, .11f, .06f, .92f));
+        DrawBorder(infoBox, anyPaused ? AmberColor : new Color(.44f, .32f, .19f, .75f), 1f);
+
+        string statusLine;
+        if (showNotice)
+        {
+            statusLine = _equipNotice;
+        }
+        else if (anyPaused)
+        {
+            var pausedNames = new System.Collections.Generic.List<string>(5);
+            if (AIBaseSteward.IsCookCapPaused) pausedNames.Add(AILoc.T("ui.quota_cook"));
+            if (AIBaseSteward.IsPlankCapPaused) pausedNames.Add(AILoc.T("ui.quota_plank"));
+            if (AIBaseSteward.IsWoodCapPaused) pausedNames.Add(AILoc.T("ui.quota_wood"));
+            if (AIBaseSteward.IsBarCapPaused) pausedNames.Add(AILoc.T("ui.quota_bar"));
+            if (AIBaseSteward.IsCropCapPaused) pausedNames.Add(AILoc.T("ui.quota_crop"));
+            statusLine = AILoc.T("ui.quota_paused") + ": " + string.Join(", ", pausedNames.ToArray());
+        }
+        else
+        {
+            statusLine = AILoc.T("ui.quota_caps_hdr");
+        }
+        AICompactFont.DrawFitted(new Rect(infoBox.x + 6, infoBox.y + 6, infoBox.width - 12, 22), statusLine, anyPaused ? AmberColor : MintColor, TextAnchor.MiddleLeft, 9);
+        AICompactFont.DrawFitted(new Rect(infoBox.x + 6, infoBox.y + 34, infoBox.width - 12, 22), AILoc.T("ui.quota_tip"), new Color(.84f, .79f, .68f), TextAnchor.MiddleLeft, 9);
+
+        if (Button(new Rect(panel.x + 8, panel.yMax - 28, 294, 23), AILoc.T("ui.quota_back_base")))
+            _editingStockQuota = false;
     }
 
     private static bool AIAgent_Mine(AIAgent a) => AICombatCommander.IsMiningAssist(a);
@@ -701,7 +1093,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             return;
         }
 
-        // Overview: 12 skills in 2 columns x 6 rows (y + 76..288)
         for (int s = 0; s < AISkillTalentHelper.SkillCount; s++)
         {
             SkillID sid = (SkillID)s;
@@ -739,7 +1130,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
 
-        // Bottom row (y + 306..328, clear of Mine: ON at y + 364)
         int totalAvail = AISkillTalentHelper.GetTotalAvailablePoints(_server, companion, agent);
         Label(new Rect(panel.x + 8, panel.y + 309, 126, 16), AILoc.F("ui.total_pts_fmt", totalAvail), totalAvail > 0 ? MintColor : new Color(.84f, .78f, .64f));
         if (ButtonColored(new Rect(panel.x + 138, panel.y + 306, 82, 22), AILoc.T("ui.auto_perk"), totalAvail > 0 ? MintColor : Color.white))
@@ -763,7 +1153,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         int avail = AISkillTalentHelper.GetAvailablePoints(_server, companion, agent, sid);
         int spent = AISkillTalentHelper.GetSpentPoints(agent, sid);
 
-        // Header row (y + 74..96)
         if (Button(new Rect(panel.x + 8, panel.y + 74, 56, 22), AILoc.T("ui.back"))) { _selectedSkillId = -1; return; }
         string sTitle = AILoc.TruncateSafe(AILoc.SkillName(sid, AISkillTalentHelper.SkillNames[si]), 14);
         string head = AILoc.F("ui.skill_head_fmt", sTitle, lv, avail);
@@ -776,7 +1165,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             _refreshAt = 0;
         }
 
-        // 8 talent nodes in 2 columns x 4 compact rows (Tier 0..3, y + 100..269, h=40, step=43)
         Vector2 mp = Event.current != null ? Event.current.mousePosition : Vector2.zero;
         string descLine1 = AILoc.T("hint.perk_click");
         string descLine2 = AILoc.F("hint.perk_tier_fmt", spent);
@@ -851,7 +1239,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
 
-        // Expanded multi-line Description box (y + 275..357, h=82px -> fits 3 wrapped lines cleanly above Mine: ON at y + 364)
         Rect dBox = new Rect(panel.x + 8, panel.y + 275, Width - 16, 82);
         FillRect(dBox, new Color(.10f, .07f, .04f, .94f));
         DrawBorder(dBox, new Color(.48f, .35f, .20f, .85f), 1f);
@@ -868,7 +1255,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         bool inside = bar.Contains(mp) || (_selected >= 0 && panel.Contains(mp));
         if (!inside) return;
 
-        // Draw dragged item icon + stack count on top of the panel
         var drag = AIEquipHelper.GetHostDragState(_server);
         if (drag.IsHolding)
         {
@@ -890,7 +1276,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
 
-        // Draw crisp pixel arrow cursor matching Core Keeper's cyan/blue cursor
         Color outline = new Color(.05f, .08f, .14f, 1f);
         Color fill = new Color(.28f, .78f, 1f, 1f);
         FillRect(new Rect(mp.x, mp.y, 2f, 12f), outline);
@@ -902,11 +1287,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         FillRect(new Rect(mp.x + 6f, mp.y + 6f, 3f, 3f), fill);
     }
 
-    // Core Keeper Character Window-style 3-column equipment grid:
-    //   Left:   Helm, Chest, Legs, Lantern
-    //   Center: Neck, Character box (rows 1-2), Hand
-    //   Right:  Ring 1, Ring 2, Offhand, Bag
-    // Appearance customizer + 3 Vanity slots (fits cleanly inside y+74..356)
     private void DrawAppearanceUI(Rect panel, AIAgent agent)
     {
         bool joined = AIPlayerSpikeMod.IsJoined(agent);
@@ -919,7 +1299,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             return;
         }
 
-        // Top action bar (y + 74, h = 20)
         float bx = panel.x + 8f;
         float by = panel.y + 74f;
         if (Button(new Rect(bx, by, 58f, 20f), AILoc.T("ui.back")))
@@ -949,37 +1328,29 @@ internal sealed class AIInfoPanel : MonoBehaviour
         float ry = panel.y + 98f;
         const float rh = 24f;
 
-        // Row 1: Body + Eyes
         DrawLookHalfRow(panel.x + 8f, ry, 144f, AILoc.T("look.body"), AIAppearanceHelper.LookField.Body, cust, agent, step, false);
         DrawLookHalfRow(panel.x + 158f, ry, 144f, AILoc.T("look.eyes"), AIAppearanceHelper.LookField.Eyes, cust, agent, step, false);
         ry += rh;
 
-        // Row 2: Eye Color
         DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.eye_col"), AIAppearanceHelper.LookField.EyeColor, cust, agent, step, true);
         ry += rh;
 
-        // Row 3: Hair Style
         DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.hair"), AIAppearanceHelper.LookField.Hair, cust, agent, step, false);
         ry += rh;
 
-        // Row 4: Hair Color
         DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.hair_col"), AIAppearanceHelper.LookField.HairColor, cust, agent, step, true);
         ry += rh;
 
-        // Row 5: Skin Tone
         DrawLookFullRow(panel.x + 8f, ry, 294f, AILoc.T("look.skin"), AIAppearanceHelper.LookField.SkinColor, cust, agent, step, true);
         ry += rh;
 
-        // Row 6: Shirt style + color
         DrawLookHalfRow(panel.x + 8f, ry, 166f, AILoc.T("look.shirt"), AIAppearanceHelper.LookField.Shirt, cust, agent, step, false);
         DrawLookHalfRow(panel.x + 178f, ry, 124f, "", AIAppearanceHelper.LookField.ShirtColor, cust, agent, step, true);
         ry += rh;
 
-        // Row 7: Pants style + color
         DrawLookHalfRow(panel.x + 8f, ry, 166f, AILoc.T("look.pants"), AIAppearanceHelper.LookField.Pants, cust, agent, step, false);
         DrawLookHalfRow(panel.x + 178f, ry, 124f, "", AIAppearanceHelper.LookField.PantsColor, cust, agent, step, true);
 
-        // Vanity Slots (y + 272 .. 328)
         float vy = panel.y + 272f;
         FillRect(new Rect(panel.x + 8f, vy - 2f, 294f, 60f), new Color(.19f, .13f, .07f, .92f));
         DrawBorder(new Rect(panel.x + 8f, vy - 2f, 294f, 60f), new Color(.48f, .35f, .20f, .85f), 1f);
@@ -1045,7 +1416,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             Label(new Rect(panel.x + 116f, vy + 14f, 180f, 18f), AILoc.T("ui.vanity_offline"), new Color(.78f, .70f, .58f));
         }
 
-        // Footer hint (y + 332)
         Label(new Rect(panel.x + 10f, panel.y + 332f, Width - 20f, 16f),
             !string.IsNullOrEmpty(hoveredTip) ? hoveredTip : AILoc.T("hint.style_footer"),
             new Color(.76f, .70f, .56f));
@@ -1085,7 +1455,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         if (Button(new Rect(bx + 64f, y + 1f, 22f, 20f), ">")) AIAppearanceHelper.StepOption(_server, agent, field, step);
     }
 
-    // Core Keeper 3-column Equipment Grid inside y+74..322.
     private void DrawEquipmentUI(Rect panel, AIAgent agent)
     {
         Entity companion = AIPlayerSpikeMod.ServerPlayerOf(agent);
@@ -1109,7 +1478,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         float col2 = panel.x + 226f;
         float baseY = panel.y + 74f;
 
-        // Center character preview box (large full-height portrait + rotate button + bottom Style button)
         Rect portrait = new Rect(col1 - 4f, baseY + rowStep, slotSize + 8f, slotSize * 2f + 6f);
         FillRect(portrait, new Color(.22f, .15f, .08f, .96f));
         DrawBorder(portrait, new Color(.48f, .35f, .20f, 1f), 1.5f);
@@ -1124,21 +1492,19 @@ internal sealed class AIInfoPanel : MonoBehaviour
             _vanitySlotIndex = -1;
         }
 
-        // Slot index map from AIEquipHelper.GetSlots:
-        // 0=Hand, 1=Helm, 2=Chest, 3=Legs, 4=Neck, 5=Ring1, 6=Ring2, 7=Offhand, 8=Bag, 9=Lantern
         int[] indices = { 1, 2, 3, 9, 4, 0, 5, 6, 7, 8 };
         Rect[] rects =
         {
-            new Rect(col0, baseY + 0 * rowStep, slotSize, slotSize), // Helm
-            new Rect(col0, baseY + 1 * rowStep, slotSize, slotSize), // Chest
-            new Rect(col0, baseY + 2 * rowStep, slotSize, slotSize), // Legs
-            new Rect(col0, baseY + 3 * rowStep, slotSize, slotSize), // Lantern
-            new Rect(col1, baseY + 0 * rowStep, slotSize, slotSize), // Neck
-            new Rect(col1, baseY + 3 * rowStep, slotSize, slotSize), // Hand
-            new Rect(col2, baseY + 0 * rowStep, slotSize, slotSize), // Ring 1
-            new Rect(col2, baseY + 1 * rowStep, slotSize, slotSize), // Ring 2
-            new Rect(col2, baseY + 2 * rowStep, slotSize, slotSize), // Offhand
-            new Rect(col2, baseY + 3 * rowStep, slotSize, slotSize), // Bag
+            new Rect(col0, baseY + 0 * rowStep, slotSize, slotSize),
+            new Rect(col0, baseY + 1 * rowStep, slotSize, slotSize),
+            new Rect(col0, baseY + 2 * rowStep, slotSize, slotSize),
+            new Rect(col0, baseY + 3 * rowStep, slotSize, slotSize),
+            new Rect(col1, baseY + 0 * rowStep, slotSize, slotSize),
+            new Rect(col1, baseY + 3 * rowStep, slotSize, slotSize),
+            new Rect(col2, baseY + 0 * rowStep, slotSize, slotSize),
+            new Rect(col2, baseY + 1 * rowStep, slotSize, slotSize),
+            new Rect(col2, baseY + 2 * rowStep, slotSize, slotSize),
+            new Rect(col2, baseY + 3 * rowStep, slotSize, slotSize),
         };
 
         string hoveredHint = "";
@@ -1155,7 +1521,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             string slotLabel = AILoc.SlotLabel(def.Label);
             string itemName = vis.ItemId != ObjectID.None ? LocalItemName(vis.ItemId, vis.Name) : "";
 
-            // Background & border (Core Keeper warm brown slot + rarity border or drag highlight)
             Color bg = hovered ? new Color(.48f, .34f, .19f, 1f) : new Color(.36f, .25f, .14f, 1f);
             Color border = vis.ItemId != ObjectID.None ? vis.RarityColor : new Color(.56f, .40f, .22f, .9f);
             if (hovered && drag.IsHolding)
@@ -1167,7 +1532,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             FillRect(rect, bg);
             DrawBorder(rect, border, vis.ItemId != ObjectID.None || hovered ? 2f : 1f);
 
-            // Icon or empty silhouette label
             if (vis.Icon != null)
             {
                 DrawSprite(new Rect(rect.x + 6, rect.y + 4, rect.width - 12, rect.height - 14), vis.Icon);
@@ -1184,7 +1548,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 Label(new Rect(rect.x + Mathf.Max(2, (rect.width - lw) / 2), rect.y + 20, rect.width - 4, 16), slotLabel, new Color(.65f, .50f, .34f, .85f));
             }
 
-            // Durability bar
             if (vis.HasDurability)
             {
                 Rect barBg = new Rect(rect.x + 6, rect.yMax - 8, rect.width - 12, 4);
@@ -1206,7 +1569,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
                     hoveredHint = AILoc.F("hint.lclick_pick", slotLabel);
             }
 
-            // Interaction: Drag & Drop release, Left-Click (drop or open picker), Right-Click (unequip)
             var ev = Event.current;
             if (hovered && ev != null)
             {
@@ -1219,7 +1581,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 }
                 else if (ev.type == EventType.MouseUp && ev.button == 0 && drag.IsHolding)
                 {
-                    // Swallow MouseUp so it never clicks through to the slot picker after dropping on MouseDown.
                     ev.Use();
                 }
                 else if (ev.type == EventType.MouseDown && ev.button == 0 && !drag.IsHolding)
@@ -1242,7 +1603,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         Label(new Rect(panel.x + 10, panel.y + 322, Width - 20, 14), footer, new Color(.84f, .78f, .64f));
     }
 
-    // 6x5 draggable grid view of the companion's hotbar + main bag.
     private void DrawBagUI(Rect panel, AIAgent agent)
     {
         Entity companion = AIPlayerSpikeMod.ServerPlayerOf(agent);
@@ -1254,7 +1614,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
 
         const int cols = 6, rows = 5;
-        const int perPage = cols * rows; // 30 slots per page
+        const int perPage = cols * rows;
         const float slotSize = 44f, gap = 4f;
         int totalPages = Math.Max(1, (totalSlots + perPage - 1) / perPage);
         if (_bagPage >= totalPages) _bagPage = totalPages - 1;
@@ -1572,11 +1932,11 @@ internal sealed class AIInfoPanel : MonoBehaviour
     private bool Button(Rect rect, string text, bool selected = false)
     {
         bool clicked = GUI.Button(rect, GUIContent.none, _button);
-        float w = AICompactFont.TextWidth(text);
-        Label(new Rect(rect.x + Mathf.Max(3, (rect.width - w) / 2), rect.y, rect.width - 6, rect.height), text, selected ? new Color(.4f, 1, .75f) : Color.white);
+        Rect inner = new Rect(rect.x + 2f, rect.y, Mathf.Max(4f, rect.width - 4f), rect.height);
+        AICompactFont.DrawFitted(inner, text, selected ? new Color(.4f, 1, .75f) : Color.white, TextAnchor.MiddleCenter, 9);
         return clicked;
     }
-    // X5 AI Chatter Teach UI sub-panel inside Cfg (310 x 418)
+
     private void DrawTeachChatterPanel(Rect panel)
     {
         Event ev = Event.current;
@@ -1588,7 +1948,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             return;
         }
 
-        // Top bar: Back | Title | Chat ON/OFF | Close X (all excluded from window drag)
         _teachBackRect = new Rect(panel.x + 8, panel.y + 5, 58, 20);
         if (Button(_teachBackRect, AILoc.T("ui.back")))
         {
@@ -1606,7 +1965,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
         if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; ResetSubModes(); return; }
 
-        // Role scope selector: All (48px) | 4 companions (~59px each)
         float sx = panel.x + 8f;
         float sy = panel.y + 30f;
         const float allW = 48f;
@@ -1624,12 +1982,10 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
         string curScope = _teachScopeIdx == 0 ? "all" : AIAgent.All[_teachScopeIdx - 1].Id;
 
-        // Track focused input field so "+Or |" inserts into whichever box the player was typing in
         string focused = GUI.GetNameOfFocusedControl();
         if (focused == "CC_TeachQ") _lastTeachField = 0;
         else if (focused == "CC_TeachA") _lastTeachField = 1;
 
-        // Top input: Trigger / Question (supports | synonyms)
         Label(new Rect(panel.x + 10, panel.y + 54, Width - 20, 16), AILoc.T("ui.teach_q"), new Color(.94f, .86f, .64f));
         _teachTriggerBuf = AICompactFont.DrawTextField(new Rect(panel.x + 10, panel.y + 71, Width - 20, 22), _teachTriggerBuf, "CC_TeachQ");
         if (_focusTeachTriggerNext)
@@ -1638,7 +1994,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             GUI.FocusControl("CC_TeachQ");
         }
 
-        // Bottom input: Reply (separate random options with |)
         Label(new Rect(panel.x + 10, panel.y + 97, Width - 20, 16), AILoc.T("ui.teach_a"), new Color(.94f, .86f, .64f));
         _teachReplyBuf = AICompactFont.DrawTextField(new Rect(panel.x + 10, panel.y + 114, Width - 20, 22), _teachReplyBuf, "CC_TeachA");
         if (_focusTeachReplyNext)
@@ -1647,7 +2002,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             GUI.FocusControl("CC_TeachA");
         }
 
-        // 5 One-Click Variable Insert Chips (resets IMGUI keyboardControl so TextField updates immediately)
         float cy = panel.y + 139f;
         float chipW = (Width - 20f - 8f) / 5f;
         string[] chipLabels = { AILoc.T("ui.chip_host"), AILoc.T("ui.chip_me"), AILoc.T("ui.chip_hp"), AILoc.T("ui.chip_hunger"), AILoc.T("ui.chip_or") };
@@ -1673,7 +2027,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
 
-        // Action row (3 buttons): Save/Update | ▶ Test | Clear/Cancel
         bool isEditing = _editingRule != null;
         if (Button(new Rect(panel.x + 10, panel.y + 162, 132, 22), AILoc.T(isEditing ? "ui.teach_update" : "ui.teach_save"), true))
         {
@@ -1702,7 +2055,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             GUIUtility.keyboardControl = 0;
         }
 
-        // Saved rules header + Clipboard Copy/Paste + Pagination (y + 190)
         var rules = AIBanter.GetRules(curScope);
         int perPage = 4;
         int totalPages = Math.Max(1, (rules.Count + perPage - 1) / perPage);
@@ -1724,7 +2076,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
         Label(new Rect(panel.xMax - 64, panel.y + 191, 36, 16), $"{_teachListPage + 1}/{totalPages}", Color.white);
         if (Button(new Rect(panel.xMax - 28, panel.y + 190, 22, 18), ">")) _teachListPage = (_teachListPage + 1) % totalPages;
 
-        // Saved rules list (4 rows per page, click row to edit)
         float ry = panel.y + 213f;
         int start = _teachListPage * perPage;
         for (int i = 0; i < perPage && start + i < rules.Count; i++)
@@ -1767,7 +2118,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
         }
 
-        // Bottom status footer (y + 370 .. 412)
         FillRect(new Rect(panel.x + 8, panel.y + 370, Width - 16, 1f), new Color(.48f, .35f, .20f, .7f));
         bool showFootNotice = !string.IsNullOrEmpty(_equipNotice) && Time.unscaledTime < _equipNoticeUntil;
         AICompactFont.DrawWrapped(
@@ -1776,7 +2126,6 @@ internal sealed class AIInfoPanel : MonoBehaviour
             showFootNotice ? MintColor : new Color(.78f, .72f, .60f));
     }
 
-    // Read-only overhead speech bubbles using WorldToViewportPoint (immune to low-res pixel-art RenderTexture scaling!).
     private void DrawSpeechBubbles(int scale)
     {
         Camera cam = Camera.main;
@@ -1788,10 +2137,10 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
         Color[] roleColors =
         {
-            new Color(.35f, .78f, .95f, .95f), // Tank: cyan-blue
-            new Color(.95f, .62f, .28f, .95f), // Fighter: orange-gold
-            new Color(.72f, .52f, .98f, .95f), // Mage: purple-blue
-            new Color(.38f, .90f, .62f, .95f), // Ranger: mint
+            new Color(.35f, .78f, .95f, .95f),
+            new Color(.95f, .62f, .28f, .95f),
+            new Color(.72f, .52f, .98f, .95f),
+            new Color(.38f, .90f, .62f, .95f),
         };
 
         var placedBubbles = new System.Collections.Generic.List<Rect>(4);
@@ -1819,14 +2168,13 @@ internal sealed class AIInfoPanel : MonoBehaviour
             float sy = ((1f - vp.y) * Screen.height) / scale;
 
             string display = $"{ag.DisplayName}: {text}";
-            AICompactFont.MeasureWrapped(display, 230f, out string wrapped, out float innerW, out float innerH);
-            float bubbleW = innerW + 14f;
-            float bubbleH = innerH + 10f;
+            AICompactFont.MeasureWrapped(display, 260f, out string wrapped, out float innerW, out float innerH);
+            float bubbleW = innerW + 16f;
+            float bubbleH = innerH + 12f;
             float bx = Mathf.Clamp(sx - bubbleW * 0.5f, 6f, Mathf.Max(6f, uiW - bubbleW - 6f));
             float by = Mathf.Clamp(sy - bubbleH - 4f, 34f, Mathf.Max(34f, uiH - bubbleH - 6f));
             Rect box = new Rect(bx, by, bubbleW, bubbleH);
 
-            // Anti-overlap stacking: push overlapping bubble above already-drawn bubbles
             for (int p = 0; p < placedBubbles.Count; p++)
             {
                 if (box.Overlaps(placedBubbles[p]))
@@ -1840,7 +2188,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
             border.a *= alpha;
             FillRect(box, new Color(.10f, .08f, .05f, .90f * alpha));
             DrawBorder(box, border, 1.4f);
-            AICompactFont.DrawWrapped(new Rect(box.x + 7f, box.y + 4f, innerW + 2f, innerH + 4f), wrapped, new Color(1f, .97f, .88f, alpha));
+            AICompactFont.DrawPreWrapped(new Rect(box.x + 8f, box.y + 5f, innerW + 4f, innerH + 4f), wrapped, new Color(1f, .97f, .88f, alpha));
         }
         GUI.color = oldCol;
     }
