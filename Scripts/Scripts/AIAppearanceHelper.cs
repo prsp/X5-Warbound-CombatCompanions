@@ -575,6 +575,91 @@ internal static class AIAppearanceHelper
                 }
             }
         }
+        InvalidatePreview(agent);
+    }
+
+    private static DataBlockAddress ResolveMatchingPaletteColor(
+        DataBlockCollection<ReplacementColorDataBlock> dstCol,
+        DataBlockCollection<ReplacementColorDataBlock> srcCol,
+        DataBlockAddress hostColorAddr)
+    {
+        if (dstCol == null || dstCol.Count == 0) return hostColorAddr;
+        for (int i = 0; i < dstCol.Count; i++)
+        {
+            if (dstCol[i] != null && dstCol[i].address == hostColorAddr)
+                return hostColorAddr;
+        }
+        Color target = Color.white;
+        bool hasTarget = false;
+        if (srcCol != null)
+        {
+            for (int i = 0; i < srcCol.Count; i++)
+            {
+                if (srcCol[i] != null && srcCol[i].address == hostColorAddr)
+                {
+                    target = ReadSwatch(srcCol[i]);
+                    hasTarget = true;
+                    break;
+                }
+            }
+        }
+        if (!hasTarget) return dstCol[0] != null ? dstCol[0].address : hostColorAddr;
+        DataBlockAddress best = dstCol[0] != null ? dstCol[0].address : hostColorAddr;
+        float bestDistSq = float.MaxValue;
+        for (int i = 0; i < dstCol.Count; i++)
+        {
+            if (dstCol[i] == null) continue;
+            Color c = ReadSwatch(dstCol[i]);
+            float dr = c.r - target.r, dg = c.g - target.g, db = c.b - target.b;
+            float d2 = dr * dr + dg * dg + db * db;
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                best = dstCol[i].address;
+            }
+        }
+        return best;
+    }
+
+    internal static bool SyncHostOutfitColors(World server, AIAgent agent)
+    {
+        if (agent == null) return false;
+        var t = GetTable();
+        if (t == null) return false;
+        try
+        {
+            PlayerCustomization host = (Manager.main != null && Manager.main.player != null)
+                ? Manager.main.player.activeCustomization
+                : (Manager.saves != null ? Manager.saves.GetCharacterCustomization() : default);
+            if (host.shirtSkin == DataBlockAddress.Empty && host.shirtColor == DataBlockAddress.Empty && Manager.saves != null)
+                host = Manager.saves.GetCharacterCustomization();
+
+            var cust = ReadCurrentCustomization(agent);
+            var shirts = t.shirtSkinCollection.Get();
+            if (shirts != null && shirts.Count > 0)
+            {
+                int compIdx = Mathf.Clamp(IndexOf(shirts, cust.shirtSkin), 0, shirts.Count - 1);
+                int hostIdx = Mathf.Clamp(IndexOf(shirts, host.shirtSkin), 0, shirts.Count - 1);
+                cust.shirtColor = ResolveMatchingPaletteColor(
+                    shirts[compIdx].replacementColorsCollectionRef.Get(),
+                    shirts[hostIdx].replacementColorsCollectionRef.Get(),
+                    host.shirtColor);
+            }
+            var pants = t.pantsSkinCollection.Get();
+            if (pants != null && pants.Count > 0)
+            {
+                int compIdx = Mathf.Clamp(IndexOf(pants, cust.pantsSkin), 0, pants.Count - 1);
+                int hostIdx = Mathf.Clamp(IndexOf(pants, host.pantsSkin), 0, pants.Count - 1);
+                cust.pantsColor = ResolveMatchingPaletteColor(
+                    pants[compIdx].replacementColorsCollectionRef.Get(),
+                    pants[hostIdx].replacementColorsCollectionRef.Get(),
+                    host.pantsColor);
+            }
+            ApplyLiveAndSave(server, agent, cust, savePreset: true);
+            InvalidatePreview(agent);
+            return true;
+        }
+        catch { return false; }
     }
 
     private static void SaveLookPreset(AIAgent agent, PlayerCustomization cust)
@@ -663,7 +748,12 @@ internal static class AIAppearanceHelper
     // Authentic Core Keeper CPU sprite compositor (zero Camera.Render, zero World Lit Shader, zero Reflection).
     // Full-bright UI lighting (ignores cave darkness sr.color), tight bounding-box zoom (~3x larger),
     // and 4-direction rotation (_previewDir: 0=Front, 1=Right, 2=Back, 3=Left).
-    private const int PreviewTexSize = 48;
+    private const int PreviewTexSize = 64;
+    // Fixed viewport window (18x26 centered on x=32, baseline y=14) -> guaranteed crisp 3x (54x78) in 54x82 Equipment box
+    private const int PreviewCropX = 23;
+    private const int PreviewCropY = 11;
+    private const int PreviewCropW = 18;
+    private const int PreviewCropH = 26;
     private static readonly Dictionary<string, PlayerController> _pcCache = new Dictionary<string, PlayerController>(4);
     private static readonly Dictionary<string, float> _pcNextScanAt = new Dictionary<string, float>(4);
     private static readonly Dictionary<string, Texture2D> _previewTexCache = new Dictionary<string, Texture2D>(4);
@@ -681,6 +771,15 @@ internal static class AIAppearanceHelper
     {
         _previewDir = (_previewDir + 1) % 4;
         _previewHashCache.Clear();
+        _previewValidCache.Clear();
+    }
+
+    internal static void ResetPreviewRotation()
+    {
+        if (_previewDir == 0) return;
+        _previewDir = 0;
+        _previewHashCache.Clear();
+        _previewValidCache.Clear();
     }
 
     internal static void TogglePreviewHideArmor()
@@ -691,8 +790,14 @@ internal static class AIAppearanceHelper
 
     internal static void InvalidatePreview(AIAgent agent = null)
     {
-        if (agent == null) { _previewHashCache.Clear(); return; }
+        if (agent == null)
+        {
+            _previewHashCache.Clear();
+            _previewValidCache.Clear();
+            return;
+        }
         _previewHashCache.Remove(agent.Id);
+        _previewValidCache.Remove(agent.Id);
     }
 
     internal static void Shutdown()
@@ -807,47 +912,65 @@ internal static class AIAppearanceHelper
         }
     }
 
-    // Full-bright texture read using RenderTextureReadWrite.Default (no cave darkness sr.color, no double-gamma darkening).
-    // Attempts to select the requested directional idle frame (0=Front, 1=Right, 2=Back, 3=Left) when the texture is a sprite sheet.
-    private static Color32[] ReadDirectionalPixels(SpriteSheetSkin skin, int dir, out int w, out int h, out bool autoFlipX)
+    // Full-bright directional Idle frame read: prefers the un-packed SpriteSheetSkin.skin sheet
+    // so the preview ALWAYS faces the requested previewDir (0=Front, 1=Right, 2=Back, 3=Left)
+    // and never copies live world facing, animation frame, or sr.flipX.
+    private static Color32[] ReadDirectionalPixels(SpriteSheetSkin skin, int dir, out int w, out int h, out bool autoFlipX, out bool fromSheet)
     {
-        w = 0; h = 0; autoFlipX = false;
+        w = 0; h = 0; autoFlipX = false; fromSheet = false;
         if (skin == null || skin.sr == null || skin.sr.sprite == null) return null;
         Sprite sprite = skin.sr.sprite;
-        Texture2D srcTex = skin.skin != null ? skin.skin : sprite.texture;
-        if (srcTex == null) return null;
+        Texture2D sheet = skin.skin;
+        Texture2D srcTex = null;
+        int rx = 0, ry = 0, cellW = 0, cellH = 0;
 
-        Rect r = sprite.textureRect;
-        int cellW = Mathf.Clamp(Mathf.CeilToInt(r.width), 1, srcTex.width);
-        int cellH = Mathf.Clamp(Mathf.CeilToInt(r.height), 1, srcTex.height);
-        int rx = Mathf.Clamp(Mathf.FloorToInt(r.x), 0, srcTex.width - cellW);
-        int ry = Mathf.Clamp(Mathf.FloorToInt(r.y), 0, srcTex.height - cellH);
-
-        // If the sheet holds multiple directional rows/columns (typical Core Keeper player sheet), pick idle frame by direction.
-        // Layout heuristic: col 0 = idle; rows from top or bottom map South(Front), Side(East/West), North(Back).
-        int cols = srcTex.width / cellW;
-        int rows = srcTex.height / cellH;
-        if (rows >= 3 && cols >= 1)
+        // Try reading the idle directional cell from the un-packed SpriteSheetSkin.skin texture first
+        if (sheet != null && sheet.width >= 16 && sheet.height >= 48)
         {
-            rx = 0;
-            // Core Keeper sheet row mapping: 0=Front(Down), 1=Side(Right), 2=Back(Up), 3=Side(Left mirrored)
-            if (dir == 0) ry = srcTex.height - cellH;            // top row (front idle)
-            else if (dir == 1) { ry = srcTex.height - cellH * 2; autoFlipX = false; } // side right
-            else if (dir == 2) ry = srcTex.height - cellH * 3;   // back idle
-            else { ry = srcTex.height - cellH * 2; autoFlipX = true; } // side left (mirrored)
-            ry = Mathf.Clamp(ry, 0, srcTex.height - cellH);
+            int fw = Mathf.RoundToInt(sprite.rect.width);
+            int fh = Mathf.RoundToInt(sprite.rect.height);
+            if (fw > 0 && fh > 0 && sheet.width % fw == 0 && sheet.height % fh == 0 && (sheet.height / fh) >= 3)
+            {
+                cellW = fw;
+                cellH = fh;
+                fromSheet = true;
+            }
+            else if (sheet.width % 32 == 0 && sheet.height % 32 == 0 && (sheet.height / 32) >= 3)
+            {
+                cellW = 32;
+                cellH = 32;
+                fromSheet = true;
+            }
+            if (fromSheet)
+            {
+                srcTex = sheet;
+                // Core Keeper sheet idle column 0; rows from top: 0=Front(Down), 1=Side(Right), 2=Back(Up)
+                int row = dir == 0 ? 0 : (dir == 2 ? 2 : 1);
+                rx = 0;
+                ry = Mathf.Clamp(sheet.height - (row + 1) * cellH, 0, sheet.height - cellH);
+                autoFlipX = (dir == 3); // Left = mirrored Right side
+            }
         }
-        else
+
+        // Fallback: read directly from sprite.texture using exact sprite.textureRect (never mix atlas rect with skin)
+        if (!fromSheet)
         {
-            // Fallback for single-frame/custom sprites: mirror on Left/Back cycle
-            autoFlipX = (dir == 1 || dir == 3);
+            srcTex = sprite.texture;
+            if (srcTex == null) return null;
+            Rect r = sprite.textureRect;
+            cellW = Mathf.Clamp(Mathf.RoundToInt(r.width), 1, srcTex.width);
+            cellH = Mathf.Clamp(Mathf.RoundToInt(r.height), 1, srcTex.height);
+            rx = Mathf.Clamp(Mathf.RoundToInt(r.x), 0, srcTex.width - cellW);
+            ry = Mathf.Clamp(Mathf.RoundToInt(r.y), 0, srcTex.height - cellH);
+            autoFlipX = (dir == 3); // never inherit live world skin.sr.flipX
         }
 
         w = cellW;
         h = cellH;
 
-        RenderTexture tmpRt = RenderTexture.GetTemporary(srcTex.width, srcTex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
+        RenderTexture tmpRt = RenderTexture.GetTemporary(srcTex.width, srcTex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
         tmpRt.filterMode = FilterMode.Point;
+        tmpRt.antiAliasing = 1;
         RenderTexture prev = RenderTexture.active;
         Texture2D scratch = null;
         try
@@ -878,10 +1001,10 @@ internal static class AIAppearanceHelper
         for (int i = 0; i < n; i++)
         {
             Color32 s = srcColors[i];
-            int dr = Math.Abs(p.r - s.r);
-            int dg = Math.Abs(p.g - s.g);
-            int db = Math.Abs(p.b - s.b);
-            if (dr <= 10 && dg <= 10 && db <= 10)
+            Color32 sLin = srcColors[i].linear;
+            bool matchSrgb = Math.Abs(p.r - s.r) <= 14 && Math.Abs(p.g - s.g) <= 14 && Math.Abs(p.b - s.b) <= 14;
+            bool matchLin = Math.Abs(p.r - sLin.r) <= 14 && Math.Abs(p.g - sLin.g) <= 14 && Math.Abs(p.b - sLin.b) <= 14;
+            if (matchSrgb || matchLin)
             {
                 Color32 d = dstColors[i];
                 return new Color32(d.r, d.g, d.b, p.a);
@@ -890,21 +1013,56 @@ internal static class AIAppearanceHelper
         return p;
     }
 
-    private static bool BlendLayer(SpriteSheetSkin skin, bool forceInclude, List<Color> srcColors, List<Color> dstColors, int dir)
+    private static bool BlendLayer(SpriteSheetSkin skin, Transform bodyRoot, bool forceInclude, List<Color> srcColors, List<Color> dstColors, int dir, ref int bodySheetBottomOffset, bool isBodyLayer)
     {
         if (skin == null || skin.sr == null || skin.sr.sprite == null) return false;
         if (!forceInclude && !skin.sr.enabled) return false;
 
-        Color32[] src = ReadDirectionalPixels(skin, dir, out int sw, out int sh, out bool doFlip);
+        Sprite sprite = skin.sr.sprite;
+        Color32[] src = ReadDirectionalPixels(skin, dir, out int sw, out int sh, out bool doFlip, out bool fromSheet);
         if (src == null || sw <= 0 || sh <= 0) return false;
 
-        int dstOffX = (PreviewTexSize - sw) / 2;
-        int dstOffY = (PreviewTexSize - sh) / 2;
+        // Compute true opaque foot pixel bottom of bodySkin row 0 once so fromSheet and atlas layers share the exact foot/head baseline
+        if (isBodyLayer && fromSheet && bodySheetBottomOffset < 0)
+        {
+            int foundY = 0;
+            bool anyOpaque = false;
+            for (int y = 0; y < sh && !anyOpaque; y++)
+            {
+                int row = y * sw;
+                for (int x = 0; x < sw; x++)
+                {
+                    if (src[row + x].a >= 16) { foundY = y; anyOpaque = true; break; }
+                }
+            }
+            bodySheetBottomOffset = foundY;
+        }
+
+        // Shared baseline (centerX=32, feetY=14) with unscaled local offset so all 4 companions share identical scale
+        float ppu = sprite.pixelsPerUnit > 0f ? sprite.pixelsPerUnit : 16f;
+        Vector2 localOff = Vector2.zero;
+        if (!fromSheet && bodyRoot != null && skin.sr.transform != bodyRoot)
+        {
+            Vector3 rel = bodyRoot.InverseTransformPoint(skin.sr.transform.position);
+            Vector3 ls = bodyRoot.lossyScale;
+            float sx = Mathf.Abs(ls.x) > 0.001f ? ls.x : 1f;
+            float sy = Mathf.Abs(ls.y) > 0.001f ? ls.y : 1f;
+            localOff = new Vector2(rel.x / sx, rel.y / sy);
+        }
+
+        int footPad = bodySheetBottomOffset >= 0 ? bodySheetBottomOffset : 0;
+        Vector2 pivot = fromSheet
+            ? new Vector2(sw * 0.5f, footPad)
+            : (sprite.pivot - sprite.textureRectOffset);
+        int baseX = doFlip
+            ? Mathf.RoundToInt(32f + localOff.x * ppu - (sw - pivot.x))
+            : Mathf.RoundToInt(32f + localOff.x * ppu - pivot.x);
+        int baseY = Mathf.RoundToInt(14f + localOff.y * ppu - pivot.y);
         bool wroteAny = false;
 
         for (int y = 0; y < sh; y++)
         {
-            int dy = dstOffY + y;
+            int dy = baseY + y;
             if (dy < 0 || dy >= PreviewTexSize) continue;
             for (int x = 0; x < sw; x++)
             {
@@ -915,7 +1073,7 @@ internal static class AIAppearanceHelper
                 if (srcColors != null && dstColors != null)
                     p = ApplyPalette(p, srcColors, dstColors);
 
-                int dx = dstOffX + x;
+                int dx = baseX + x;
                 if (dx < 0 || dx >= PreviewTexSize) continue;
                 int ci = dy * PreviewTexSize + dx;
                 Color32 bg = _canvasPixels[ci];
@@ -1014,62 +1172,37 @@ internal static class AIAppearanceHelper
         }
 
         int dir = _previewDir;
+        Transform bodyRoot = (pc.bodySkin != null && pc.bodySkin.sr != null) ? pc.bodySkin.sr.transform : pc.transform;
+        int bodyBottom = -1;
         bool hasVisible = false;
-        hasVisible |= BlendLayer(pc.bodySkin, true, skinSrc, skinDst, dir);
-        hasVisible |= BlendLayer(pc.eyesSkin, true, eyeSrc, eyeDst, dir);
-        hasVisible |= BlendLayer(pc.pantsSkin, hideArmor, pantsSrc, pantsDst, dir);
-        hasVisible |= BlendLayer(pc.shirtSkin, hideArmor, shirtSrc, shirtDst, dir);
-        hasVisible |= BlendLayer(pc.hairShadeSkin, hideArmor, shadeSrc, shadeDst, dir);
-        hasVisible |= BlendLayer(pc.hairSkin, hideArmor, hairSrc, hairDst, dir);
+        hasVisible |= BlendLayer(pc.bodySkin, bodyRoot, true, skinSrc, skinDst, dir, ref bodyBottom, true);
+        hasVisible |= BlendLayer(pc.eyesSkin, bodyRoot, true, eyeSrc, eyeDst, dir, ref bodyBottom, false);
+        hasVisible |= BlendLayer(pc.pantsSkin, bodyRoot, hideArmor, pantsSrc, pantsDst, dir, ref bodyBottom, false);
+        hasVisible |= BlendLayer(pc.shirtSkin, bodyRoot, hideArmor, shirtSrc, shirtDst, dir, ref bodyBottom, false);
+        hasVisible |= BlendLayer(pc.hairShadeSkin, bodyRoot, hideArmor, shadeSrc, shadeDst, dir, ref bodyBottom, false);
+        hasVisible |= BlendLayer(pc.hairSkin, bodyRoot, hideArmor, hairSrc, hairDst, dir, ref bodyBottom, false);
         if (!hideArmor)
         {
-            hasVisible |= BlendLayer(pc.pantsArmorSkin, false, null, null, dir);
-            hasVisible |= BlendLayer(pc.breastArmorSkin, false, null, null, dir);
-            hasVisible |= BlendLayer(pc.helmSkin, false, null, null, dir);
+            hasVisible |= BlendLayer(pc.pantsArmorSkin, bodyRoot, false, null, null, dir, ref bodyBottom, false);
+            hasVisible |= BlendLayer(pc.breastArmorSkin, bodyRoot, false, null, null, dir, ref bodyBottom, false);
+            hasVisible |= BlendLayer(pc.helmSkin, bodyRoot, false, null, null, dir, ref bodyBottom, false);
         }
 
-        // Tight bounding-box crop (~3x zoom) so the character fills the preview mirror crisply
-        int minX = PreviewTexSize, minY = PreviewTexSize, maxX = -1, maxY = -1;
+        // SINGLE FIXED viewport sub-rect (28x36) for ALL 4 companions so Tank, Fighter, Mage & Ranger match 1:1 in size
         if (hasVisible)
         {
-            for (int y = 0; y < PreviewTexSize; y++)
+            var cropped = new Color32[PreviewCropW * PreviewCropH];
+            for (int y = 0; y < PreviewCropH; y++)
             {
-                int row = y * PreviewTexSize;
-                for (int x = 0; x < PreviewTexSize; x++)
-                {
-                    if (_canvasPixels[row + x].a > 12)
-                    {
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
-                        if (y < minY) minY = y;
-                        if (y > maxY) maxY = y;
-                    }
-                }
-            }
-        }
-
-        if (hasVisible && maxX >= minX && maxY >= minY)
-        {
-            int pad = 2;
-            minX = Math.Max(0, minX - pad);
-            minY = Math.Max(0, minY - pad);
-            maxX = Math.Min(PreviewTexSize - 1, maxX + pad);
-            maxY = Math.Min(PreviewTexSize - 1, maxY + pad);
-            int cropW = maxX - minX + 1;
-            int cropH = maxY - minY + 1;
-
-            var cropped = new Color32[cropW * cropH];
-            for (int y = 0; y < cropH; y++)
-            {
-                int srcRow = (minY + y) * PreviewTexSize + minX;
-                int dstRow = y * cropW;
-                Array.Copy(_canvasPixels, srcRow, cropped, dstRow, cropW);
+                int srcRow = (PreviewCropY + y) * PreviewTexSize + PreviewCropX;
+                int dstRow = y * PreviewCropW;
+                Array.Copy(_canvasPixels, srcRow, cropped, dstRow, PreviewCropW);
             }
 
-            if (cachedTex == null || cachedTex.width != cropW || cachedTex.height != cropH)
+            if (cachedTex == null || cachedTex.width != PreviewCropW || cachedTex.height != PreviewCropH)
             {
                 if (cachedTex != null) UnityEngine.Object.Destroy(cachedTex);
-                cachedTex = new Texture2D(cropW, cropH, TextureFormat.RGBA32, false)
+                cachedTex = new Texture2D(PreviewCropW, PreviewCropH, TextureFormat.RGBA32, false)
                 {
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
@@ -1080,10 +1213,6 @@ internal static class AIAppearanceHelper
             cachedTex.SetPixels32(cropped);
             cachedTex.Apply(false, false);
         }
-        else
-        {
-            hasVisible = false;
-        }
 
         _previewHashCache[agent.Id] = key;
         _previewValidCache[agent.Id] = hasVisible;
@@ -1092,14 +1221,41 @@ internal static class AIAppearanceHelper
     }
 
     // Draws authentic Core Keeper sprite preview when Online (cached Texture2D, 0.00 ms while open).
-    // Falls back cleanly to a swatch-tinted pixel-art silhouette when Offline or if no visible pixels exist.
+    // Snaps to exact integer pixel multiples in fullbright sRGB with a subtle shadow beneath the feet.
     internal static void DrawCharacterPreview(Rect rect, AIAgent agent, bool allowHideArmor = false)
     {
         if (agent == null) return;
         bool hideArmor = allowHideArmor && _previewHideArmor;
+        Color prevCol = GUI.color;
         if (RenderLivePreview(agent, hideArmor, out Texture2D tex))
         {
-            GUI.DrawTexture(rect, tex, ScaleMode.ScaleToFit, true);
+            tex.filterMode = FilterMode.Point;
+            int maxScaleX = Mathf.FloorToInt(rect.width / Mathf.Max(1, tex.width));
+            int maxScaleY = Mathf.FloorToInt(rect.height / Mathf.Max(1, tex.height));
+            int scale = Mathf.Max(1, Mathf.Min(maxScaleX, maxScaleY));
+            float drawW = tex.width * scale;
+            float drawH = tex.height * scale;
+            // If texture is slightly larger than rect at scale=1, fit proportionally preserving aspect
+            if (drawW > rect.width || drawH > rect.height)
+            {
+                float f = Mathf.Min(rect.width / tex.width, rect.height / tex.height);
+                drawW = Mathf.Round(tex.width * f);
+                drawH = Mathf.Round(tex.height * f);
+            }
+            float drawX = Mathf.Round(rect.x + (rect.width - drawW) * 0.5f);
+            float drawY = Mathf.Round(rect.y + (rect.height - drawH) * 0.5f - 1f);
+
+            // Subtle dark oval shadow beneath character's feet
+            float shW = Mathf.Round(drawW * 0.62f);
+            float shH = Mathf.Max(3f, Mathf.Round(drawH * 0.11f));
+            Rect shRect = new Rect(Mathf.Round(drawX + (drawW - shW) * 0.5f), Mathf.Round(drawY + drawH - shH * 0.7f), shW, shH);
+            GUI.color = new Color(0.05f, 0.03f, 0.02f, 0.55f);
+            GUI.DrawTexture(shRect, Texture2D.whiteTexture);
+
+            // Fullbright unlit sRGB sprite draw (never muddied by ambient cave tint)
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(drawX, drawY, drawW, drawH), tex, ScaleMode.StretchToFill, true);
+            GUI.color = prevCol;
             return;
         }
         DrawFallbackPixelPreview(rect, agent);

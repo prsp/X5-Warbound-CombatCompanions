@@ -795,6 +795,15 @@ public sealed partial class CombatScriptSkill : AISkill
         // 1) Boss joined
         if (bossFoe != null)
         {
+            if (AICombatBossRead.IsBossAllowed(server, bossFoe.E, bossFoe.Id, bossFoe.Pos))
+            {
+                AbortGuardApproach(server, player, now, "보스 합류", restoreWeapon: true);
+                _st.GuardOnly = false; _st.GuardTarget = CombatEntityKey.Null;
+                _st.BossAllowed = true; _st.BossFlee = false;
+                AIBrain.CombatScriptSetHeld(bossFoe.E);
+                AIBrain.CombatScriptWakeObserve();
+                return false;
+            }
             AbortGuardApproach(server, player, now, "보스 합류", restoreWeapon: false);
             _st.GuardOnly = false; _st.GuardTarget = CombatEntityKey.Null;
             _st.BossFlee = true; _st.LeaveRule = "boss:leave"; _st.EngageLeaveRule = "boss:leave";
@@ -805,18 +814,24 @@ public sealed partial class CombatScriptSkill : AISkill
             return true;
         }
         // 2) A or B started targeting me -> promote to self-defence (inherit engage clock)
+        // Keep ProactiveEngage active while breaching walls or shooting across water until the target is right in front of us!
         if (targetingMe != null)
         {
-            AbortGuardApproach(server, player, now, "자위전 승격", restoreWeapon: true);
-            _st.GuardOnly = false; _st.GuardTarget = CombatEntityKey.Null;
-            AIBrain.CombatScriptWakeObserve();
-            if (target == null || !(target.TargetsMe || AICombatScript.HitTargetsMe(false, target.HitMeAt > -900f ? now - target.HitMeAt : -1f, P)))
+            bool keepProactive = _st.ProactiveEngage && target != null && targetingMe.E == target.E
+                && (GuardApproachActive || _st.Ranged) && (target.Blocked || target.Dist > 2.5f);
+            if (!keepProactive)
             {
-                AIBrain.CombatScriptSetHeld(targetingMe.E);
-                target = targetingMe;
+                AbortGuardApproach(server, player, now, "자위전 승격", restoreWeapon: true);
+                _st.GuardOnly = false; _st.ProactiveEngage = false; _st.GuardTarget = CombatEntityKey.Null;
+                AIBrain.CombatScriptWakeObserve();
+                if (target == null || !(target.TargetsMe || AICombatScript.HitTargetsMe(false, target.HitMeAt > -900f ? now - target.HitMeAt : -1f, P)))
+                {
+                    AIBrain.CombatScriptSetHeld(targetingMe.E);
+                    target = targetingMe;
+                }
+                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard promote fight=#{_st.FightN} to=e{target.E.Index} {target.Name}");
+                return false;
             }
-            AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard promote fight=#{_st.FightN} to=e{target.E.Index} {target.Name}");
-            return false;
         }
         // 3) All weapons broken with no replacement melee/ranged weapon -> flee
         string brokenWhy = GuardCheckWeapons(server, player, sense, target, now, out string rangedNoProg);
@@ -829,16 +844,19 @@ public sealed partial class CombatScriptSkill : AISkill
         }
         // 4) Target dead / gone / out of view / no longer targeting host or ally / healthy ranged no-progress (keep beyond 8 tiles while in view)
         bool inView = target != null && AIVision.CanSee(sense.Me, target.Pos.xz);
-        bool stillOnMate = false;
+        bool stillValid = false;
         if (target != null && AIBrain.EntityKey(target.E) == _st.GuardTarget && inView)
         {
-            try { stillOnMate = AIEdge.TargetsMate(server, target.E, player) != MateTarget.None; } catch { stillOnMate = false; }
+            if (_st.ProactiveEngage)
+                stillValid = target.Hp > 0 && target.Dist <= 12.5f;
+            else
+                try { stillValid = AIEdge.TargetsMate(server, target.E, player) != MateTarget.None; } catch { stillValid = false; }
         }
-        if (target == null || AIBrain.EntityKey(target.E) != _st.GuardTarget || !inView || !stillOnMate)
+        if (target == null || AIBrain.EntityKey(target.E) != _st.GuardTarget || !inView || !stillValid)
         {
             var clearKey = target != null ? AIBrain.EntityKey(target.E) : _st.GuardTarget;
             AbortGuardApproach(server, player, now, "대상 종료", restoreWeapon: false);
-            if (clearKey.Index >= 0 && (target == null || !stillOnMate)) AIBrain.CombatScriptGuardBreachCooldowns.ClearFoe(clearKey);
+            if (clearKey.Index >= 0 && (target == null || !stillValid)) AIBrain.CombatScriptGuardBreachCooldowns.ClearFoe(clearKey);
             string whyEnd = target == null ? "동료 돕기 대상 처치/이탈" : !inView ? $"동료 돕기 대상 시야 이탈({AIFmt.F(target.Dist, 1)}칸)" : "동료 돕기 대상 어그로 해제";
             endOut = EndGuardHelp(whyEnd);
             return true;

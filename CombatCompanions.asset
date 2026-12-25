@@ -15,7 +15,7 @@ MonoBehaviour:
   metadata:
     guid: 7f3c91a4b2e84d6fa0c58e2193d47b10
     name: CombatCompanions
-    version: 2.5.0
+    version: 2.5.3
     displayName: "X5 Warbound \u2013 Friendly AI Players"
     skipSafetyChecks: 0
     disableScripts: 0
@@ -25,6 +25,8 @@ MonoBehaviour:
     files:
     - path: Scripts/Scripts/WarboundShims.cs
       guid: 4534d5f357065c3438af0db3373bd9e1
+    - path: Scripts/Scripts/Scripts/WarboundAddonApi.cs
+      guid: d5e6f7a8b9c04d1e8f2a3b4c5d6e7f80
     - path: Scripts/Scripts/Scripts/Core/WalkFailWords.cs
       guid: 78e621612a8d4cf45a7c40fa2a506fe0
     - path: Scripts/Scripts/Scripts/Core/ShareDepositState.cs
@@ -1269,14 +1271,14 @@ MonoBehaviour:
       guid: 
     dependencies: []
   modPath: Assets\CombatCompanions
-  steamThumbnailPath: C:/Users/lbr_s/Downloads/Preview.jpg
+  steamThumbnailPath: C:/Users/lbr_s/Downloads/download (1).jpg
   forceReimport: 0
   buildBundles: 0
   cacheBundles: 0
   buildLinux: 0
   assets:
   - path: Assets/CombatCompanions/description.txt
-    hash: 52552116EFBB9FCEBC7EF8E73319133E9179AE4E088FEA3EEFD8D5068CD2C683:3866bb0141d28914d0a0229c353eeadd
+    hash: 5FF36236C67596C112E6027C0A5F0367A3691773DF17BD826C669293977BA9E4:c1d27fc2999a2e962e067f64ce7957b8
   - path: Assets/CombatCompanions/LICENSE
     hash: E790F57E7A1355B6C74A4FE81A14081A4C87CDD571386EFF9E72317F4BDB671B:47fb19e454d67bf988ac4ed51e653bf8
   lastBuildLinux: 0

@@ -128,7 +128,8 @@ public static class AIApproachRules
         var run = Cur;
         bool modeOn = AIBrain.CombatModeOn;
         bool gathering = AIBrain.GatherScriptInCharge;
-        try { Tidy(server, player, sense, now, modeOn, gathering, run, A); }
+        bool stewardGuard = AICombatCommander.IsBaseSteward();
+        try { Tidy(server, player, sense, now, modeOn, gathering || stewardGuard, run, A); }
         catch (Exception e) { Err("the state tidy failed (the states are dropped)", e, now); run.Pass.Clear(); run.Pre.Clear(); }
         // the retreat loop's health line on every frame: a recovery between step builds clears it too (this frame's sense reads)
         if (sense != null && run.Loop.Any && sense.Hp >= 0 && sense.PrevMax > 0 && sense.Hp >= LoopP.FleeHpEnd * sense.PrevMax) run.Loop.Recovered();
@@ -147,12 +148,12 @@ public static class AIApproachRules
         {
             if (IsStuckPassed(f.E, now)) continue;
             bool rangedOpen = AIBrain.CombatScriptRangedOpenFoe(f, now);
-            bool inSet = f.TargetsMe && f.Dist <= range || gathering && f.Dist <= A.PreStrikeTiles || hurt || rangedOpen;
+            bool inSet = f.TargetsMe && f.Dist <= range || gathering && f.Dist <= A.PreStrikeTiles || stewardGuard && !f.TargetsMe && f.Dist <= range || hurt || rangedOpen;
             if (!inSet) continue;
             if (!hurt && !rangedOpen && run.JudgedAt.TryGetValue(f.E, out float t0) && now - t0 < A.JudgeSeconds) continue;
             run.JudgedAt[f.E] = now;
             if (f.TargetsMe && JudgePass(server, player, sense, f, targeting, now, run, A)) continue;
-            if (!f.TargetsMe && !rangedOpen && gathering && JudgePre(server, player, sense, f, now, run, A))
+            if (!f.TargetsMe && !rangedOpen && (gathering || stewardGuard) && JudgePre(server, player, sense, f, now, run, A, range, stewardGuard && !gathering))
             {
                 ClearRangedQuiet(f.E);
                 AIEdge.ObserveThreat(server, player, f.E, f.Id, f.Pos, f.Dist, range);   // the entry words (threatWhy) and the history
@@ -292,7 +293,7 @@ public static class AIApproachRules
     }
 
     // ---- (나) 2: pre-strike it
-    static bool JudgePre(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe f, float now, Run run, ApproachParams A)
+    static bool JudgePre(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe f, float now, Run run, ApproachParams A, float range = 4f, bool stewardOnly = false)
     {
         if (AIBrain.CombatScriptRecoveryWait) return false;
         if (AIWayLayer.Memory.InRespawnGrace(now)) return false;
@@ -302,6 +303,33 @@ public static class AIApproachRules
         bool guard = false;
         try { guard = AIEdge.TargetsMate(server, f.E, player) != MateTarget.None; } catch { }
         if (guard) { SaySkip(run, f, "동료를 노림 → 보호 규칙"); return false; }
+
+        if (stewardOnly)
+        {
+            if (f.Dist > range) return false;
+            if (f.Kind != null && f.Kind.Boss) return false;
+            bool stChaseOff = false;
+            try { stChaseOff = AIGameFacts.Monster((int)f.Id, Variation(server, f.E), out var gm) == GameFactsHit.Found && gm.chaseDisabled == true; } catch { }
+            if (stChaseOff) return false;
+            if (!AIBaseSteward.IsUnfencedBaseIntruder(server, player, f.E, f.Id, f.Pos, out _)) return false;
+
+            bool hasWeapon = false;
+            try { hasWeapon = AICombatArms.Spare(server, player, -1) || AICombatArms.PickRangedQuiet(server, player, -1) >= 0; } catch { }
+            if (!hasWeapon) return false;
+
+            int stMax = 0;
+            try { if (em.HasComponent<HealthCD>(player)) stMax = AIExperience.MaxHp(em, player, em.GetComponentData<HealthCD>(player)); } catch { }
+            float stHpFrac = stMax > 0 && sense.Hp >= 0 ? (float)sense.Hp / stMax : 1f;
+            if (stHpFrac <= A.PreStrikeHpLine) return false;
+
+            bool stOneHitDown = true;
+            try { stOneHitDown = AICombatRules.LeaveCheck(server, player, sense, new List<AICombatSense.Foe> { f }, _ => 0, now).HitsICanTake <= CombatScriptParams.Default.OneHitDown; } catch { stOneHitDown = true; }
+            if (stOneHitDown) { if (run.SkipUntil.Count > A.MemoryCap) run.SkipUntil.Clear(); run.SkipUntil[f.E] = now + SkipSeconds; return false; }
+
+            run.Pre[f.E] = new ApproachEntry { Kind = ApproachKind.PreStrike, Loop = true, Id = f.E.Index, Name = f.Id.ToString(), StartAt = now, UpdatedAt = now };
+            AIPlayerSpikeMod.Log($"PRESTRIKE take e={f.E.Index} {f.Id} {f.Dist:F1}칸 targetsMe=0 — steward base intruder");
+            return true;
+        }
         int others = 0;
         foreach (var o in sense.Foes) if (o.E != f.E && !AIEdge.LastAssessedNoWay(o.E)) others++;
         bool kindOk = false, chaseOff = false;

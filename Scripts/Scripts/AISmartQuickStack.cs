@@ -24,10 +24,35 @@ internal static class AISmartQuickStack
 {
     public const float ChestRadius = 10f;
     private const int DefaultMaxStack = 9999;
-    private const int StewardPersonalCookedReserve = 3;
+    public const int PersonalCookedRationTarget = 20;
+    private const string AutoRationPrefKey = "CombatCompanions_AutoRation";
     private const int HostSafeReserveStart = 27;
     private const int HostSafeReserveEnd = 30;
     private const string LockPrefPrefix = "CombatCompanions_LockedSlots_";
+
+    private static bool _autoRationLoaded;
+    private static bool _autoRationEnabled = true;
+
+    internal static bool AutoRationEnabled
+    {
+        get
+        {
+            if (!_autoRationLoaded)
+            {
+                _autoRationLoaded = true;
+                try { _autoRationEnabled = PlayerPrefs.GetInt(AutoRationPrefKey, 1) != 0; }
+                catch { _autoRationEnabled = true; }
+            }
+            return _autoRationEnabled;
+        }
+    }
+
+    internal static void SetAutoRationEnabled(bool on)
+    {
+        _autoRationLoaded = true;
+        _autoRationEnabled = on;
+        try { PlayerPrefs.SetInt(AutoRationPrefKey, on ? 1 : 0); PlayerPrefs.Save(); } catch { }
+    }
 
     private static readonly Dictionary<string, HashSet<int>> _lockedCache = new Dictionary<string, HashSet<int>>();
 
@@ -397,10 +422,16 @@ internal static class AISmartQuickStack
         catch { }
 
         ScanFoodState(server, buf, mainEnd, out int emergencyFoodSlot, out bool hasHotbarCooked, out int personalBagCookedSlot);
+        int cookedRemainingToKeep = CountSafeCookedMeals(server, buf, mainEnd);
+        int cookedSurplusBudget = math.max(0, cookedRemainingToKeep - PersonalCookedRationTarget);
         float2 mePos = em.GetComponentData<LocalTransform>(companion).Position.xz;
 
-        for (int slot = 10; slot < mainEnd; slot++)
+        bool skillRunning = AIBody.PeekCurrent() != null && AIBody.PeekCurrent().Status == SkillStatus.Running;
+        int heldHotbar = skillRunning ? AIBody.HeldHotbarSlot(em, companion) : -1;
+
+        for (int slot = 0; slot < mainEnd; slot++)
         {
+            if (skillRunning && slot < 10 && slot == heldHotbar) continue;
             var od = buf[slot].objectData;
             if (od.objectID == ObjectID.None || od.amount <= 0) continue;
             if (IsProtectedItem(server, agent.Id, slot, od, healingSet, emergencyFoodSlot, allowSurplusCookedDeposit: true, out bool isCookedMeal, out _))
@@ -409,9 +440,11 @@ internal static class AISmartQuickStack
             if (keepCookingIngredients && AICook.IsIngredient(server, od.objectID)) continue;
 
             int depositAmt = od.amount;
-            if (isCookedMeal && !hasHotbarCooked && slot == personalBagCookedSlot)
+            if (isCookedMeal)
             {
-                depositAmt = od.amount - StewardPersonalCookedReserve;
+                if (cookedSurplusBudget <= 0) continue;
+                depositAmt = math.min(od.amount, cookedSurplusBudget);
+                cookedSurplusBudget -= depositAmt;
                 if (depositAmt <= 0) continue;
             }
 
@@ -485,14 +518,19 @@ internal static class AISmartQuickStack
         catch { }
 
         ScanFoodState(server, buf, mainEnd, out int emergencyFoodSlot, out bool hasHotbarCooked, out int personalBagCookedSlot);
+        int cookedSurplusBudget = stewardMode ? math.max(0, CountSafeCookedMeals(server, buf, mainEnd) - PersonalCookedRationTarget) : 0;
 
         float3 pos = em.HasComponent<LocalTransform>(companion) ? em.GetComponentData<LocalTransform>(companion).Position : float3.zero;
         bool isHostEntity = companion == host;
 
-        for (int slot = 10; slot < mainEnd; slot++)
+        bool skillRunning = AIBody.PeekCurrent() != null && AIBody.PeekCurrent().Status == SkillStatus.Running;
+        int heldHotbar = skillRunning ? AIBody.HeldHotbarSlot(em, companion) : -1;
+
+        for (int slot = 0; slot < mainEnd; slot++)
         {
             // Hard guard for [27, 30) reserve on any non-AI entity (host safety belt).
             if (isHostEntity && slot >= HostSafeReserveStart && slot < HostSafeReserveEnd) continue;
+            if (skillRunning && slot < 10 && slot == heldHotbar) continue;
 
             var od = buf[slot].objectData;
             if (od.objectID == ObjectID.None || od.amount <= 0) continue;
@@ -506,9 +544,15 @@ internal static class AISmartQuickStack
             }
 
             int remaining = od.amount;
-            if (stewardMode && isCookedMeal && !hasHotbarCooked && slot == personalBagCookedSlot)
+            if (stewardMode && isCookedMeal)
             {
-                remaining = od.amount - StewardPersonalCookedReserve;
+                if (cookedSurplusBudget <= 0)
+                {
+                    res.KeptProtected++;
+                    continue;
+                }
+                remaining = math.min(od.amount, cookedSurplusBudget);
+                cookedSurplusBudget -= remaining;
                 if (remaining <= 0)
                 {
                     res.KeptProtected++;
@@ -683,5 +727,436 @@ internal static class AISmartQuickStack
         if (totalSlots == 0) return "Nothing stackable matched nearby chests.";
         AIBanter.NotifyQuickStackDone(AIPlayerSpikeMod.DefaultAgent(), totalSlots);
         return $"Stacked {totalSlots} slot(s) into {touched.Count} chest(s)!";
+    }
+
+    private static int CountSafeCookedMeals(World server, DynamicBuffer<ContainedObjectsBuffer> buf, int mainEnd)
+    {
+        int total = 0;
+        for (int s = 0; s < mainEnd; s++)
+        {
+            var od = buf[s].objectData;
+            if (od.objectID == ObjectID.None || od.amount <= 0) continue;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info == null || info.objectType != ObjectType.Eatable) continue;
+            if (!IsCookedFoodItem(server, od, od.objectID.ToString(), info.objectType)) continue;
+            if (AICombatArms.Hurts(server, od.objectID, od.variation)) continue;
+            total += od.amount;
+        }
+        return total;
+    }
+
+    internal static int TryResupplyCookedRations(World server, AIAgent agent, Entity companion)
+    {
+        if (!AutoRationEnabled) return 0;
+        if (server == null || !server.IsCreated || agent == null || companion == Entity.Null) return 0;
+        if (AIBrain.InCombatNow) return 0;
+        Entity host = AIBody.HostEntity(server);
+        if (companion == host || !AIPlayerSpikeMod.IsAiPlayer(companion)) return 0;
+
+        var em = server.EntityManager;
+        if (!em.Exists(companion) || !em.HasBuffer<ContainedObjectsBuffer>(companion) || !em.HasComponent<LocalTransform>(companion))
+            return 0;
+        if (em.HasComponent<HealthCD>(companion) && em.GetComponentData<HealthCD>(companion).health <= 0)
+            return 0;
+
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(companion);
+        int mainEnd = math.min(AIBody.MainEnd(em, companion, buf.Length), buf.Length);
+        if (mainEnd <= 10) return 0;
+
+        int carried = CountSafeCookedMeals(server, buf, mainEnd);
+        int needed = PersonalCookedRationTarget - carried;
+        if (needed <= 0) return 0;
+
+        float3 center = em.GetComponentData<LocalTransform>(companion).Position;
+        var chests = CollectNearbyChests(server, center, ChestRadius, host, GetHostOpenChestEntity());
+        if (chests.Count == 0) return 0;
+
+        // Collect all valid non-Epic/non-Legendary cooked meal slots first, then sort Common-first.
+        var candidates = new List<(Entity chest, int slot, ObjectID id, int variation, int amount, int rarity, bool hasInBag, bool stackable)>();
+        for (int ci = 0; ci < chests.Count; ci++)
+        {
+            var chest = chests[ci];
+            if (chest.Entity == Entity.Null || chest.Entity == host || !em.Exists(chest.Entity) || !em.HasBuffer<ContainedObjectsBuffer>(chest.Entity))
+                continue;
+
+            var cBuf = em.GetBuffer<ContainedObjectsBuffer>(chest.Entity, true);
+            int cEnd = math.min(chest.End, cBuf.Length);
+            for (int cs = math.max(0, chest.Start); cs < cEnd; cs++)
+            {
+                var od = cBuf[cs].objectData;
+                if (od.objectID == ObjectID.None || od.amount <= 0) continue;
+                var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+                if (info == null || info.objectType != ObjectType.Eatable) continue;
+                if (info.rarity >= Rarity.Epic) continue;
+                if (!IsCookedFoodItem(server, od, od.objectID.ToString(), info.objectType)) continue;
+                if (AICombatArms.Hurts(server, od.objectID, od.variation)) continue;
+
+                bool hasInBag = false;
+                for (int s = 0; s < mainEnd; s++)
+                {
+                    if (buf[s].objectID == od.objectID && buf[s].variation == od.variation) { hasInBag = true; break; }
+                }
+                candidates.Add((chest.Entity, cs, od.objectID, od.variation, od.amount, (int)info.rarity, hasInBag, info.isStackable));
+            }
+        }
+        if (candidates.Count == 0) return 0;
+
+        candidates.Sort((a, b) =>
+        {
+            int cmp = a.rarity.CompareTo(b.rarity);
+            if (cmp != 0) return cmp;
+            if (a.hasInBag != b.hasInBag) return a.hasInBag ? -1 : 1;
+            return b.amount.CompareTo(a.amount);
+        });
+
+        int pulled = 0;
+        for (int ki = 0; ki < candidates.Count && needed > 0; ki++)
+        {
+            var cand = candidates[ki];
+            if (!em.Exists(cand.chest) || !em.HasBuffer<ContainedObjectsBuffer>(cand.chest)) continue;
+            var cBuf = em.GetBuffer<ContainedObjectsBuffer>(cand.chest);
+            if (cand.slot < 0 || cand.slot >= cBuf.Length) continue;
+            var cItem = cBuf[cand.slot];
+            var od = cItem.objectData;
+            if (od.objectID != cand.id || od.variation != cand.variation || od.amount <= 0) continue;
+
+            int takeWant = math.min(needed, od.amount);
+            int maxStack = cand.stackable ? DefaultMaxStack : 1;
+            int placed = 0;
+
+            // 1) Stack onto matching companion slot [0..mainEnd)
+            if (cand.stackable)
+            {
+                for (int s = 0; s < mainEnd && placed < takeWant; s++)
+                {
+                    var my = buf[s];
+                    if (my.objectID != od.objectID || my.variation != od.variation || my.amount >= maxStack) continue;
+                    int add = math.min(takeWant - placed, maxStack - my.amount);
+                    var myOd = my.objectData;
+                    myOd.amount += add;
+                    my.objectData = myOd;
+                    buf[s] = my;
+                    AICombatCommander.InvalidateDurabilityLock(companion, s);
+                    placed += add;
+                }
+            }
+            // 2) Empty bag slot [10..mainEnd)
+            for (int s = 10; s < mainEnd && placed < takeWant; s++)
+            {
+                if (buf[s].objectID != ObjectID.None) continue;
+                int add = math.min(takeWant - placed, maxStack);
+                buf[s] = new ContainedObjectsBuffer
+                {
+                    objectData = new ObjectDataCD { objectID = od.objectID, variation = od.variation, amount = add }
+                };
+                AICombatCommander.InvalidateDurabilityLock(companion, s);
+                placed += add;
+            }
+            // 3) Empty hotbar slot [0..9)
+            for (int s = 0; s < 10 && s < mainEnd && placed < takeWant; s++)
+            {
+                if (buf[s].objectID != ObjectID.None) continue;
+                int add = math.min(takeWant - placed, maxStack);
+                buf[s] = new ContainedObjectsBuffer
+                {
+                    objectData = new ObjectDataCD { objectID = od.objectID, variation = od.variation, amount = add }
+                };
+                AICombatCommander.InvalidateDurabilityLock(companion, s);
+                placed += add;
+            }
+
+            if (placed > 0)
+            {
+                if (placed >= od.amount)
+                    cBuf[cand.slot] = default;
+                else
+                {
+                    od.amount -= placed;
+                    cItem.objectData = od;
+                    cBuf[cand.slot] = cItem;
+                }
+                needed -= placed;
+                pulled += placed;
+            }
+        }
+
+        if (pulled > 0)
+            AIPlayerSpikeMod.Log($"RATION-RESUPPLY [{agent.Name}]: pulled {pulled} cooked meal(s) (carried {carried} -> {carried + pulled}/{PersonalCookedRationTarget}).");
+        return pulled;
+    }
+
+    internal static int TidyHotbarMaterialsToBag(World server, AIAgent agent, Entity companion)
+    {
+        if (server == null || !server.IsCreated || agent == null || companion == Entity.Null) return 0;
+        if (AIBrain.InCombatNow) return 0;
+        if (AIBody.PeekCurrent() != null && AIBody.PeekCurrent().Status == SkillStatus.Running) return 0;
+        Entity host = AIBody.HostEntity(server);
+        if (companion == host || !AIPlayerSpikeMod.IsAiPlayer(companion)) return 0;
+
+        var em = server.EntityManager;
+        if (!em.Exists(companion) || !em.HasBuffer<ContainedObjectsBuffer>(companion)) return 0;
+        if (em.HasComponent<HealthCD>(companion) && em.GetComponentData<HealthCD>(companion).health <= 0) return 0;
+
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(companion);
+        int mainEnd = math.min(AIBody.MainEnd(em, companion, buf.Length), buf.Length);
+        if (mainEnd <= 10) return 0;
+
+        var healingSet = new HashSet<(ObjectID, int)>();
+        try
+        {
+            foreach (var h in AIItems.HealingInInventory(server, companion))
+                healingSet.Add((h.id, h.variation));
+        }
+        catch { }
+
+        ScanFoodState(server, buf, mainEnd, out int emergencyFoodSlot, out _, out _);
+
+        int moved = 0;
+
+        // Step A: Evict raw materials/bars/blocks from Hotbar [0..9] -> Bag [10..mainEnd)
+        for (int h = 0; h < 10 && h < mainEnd; h++)
+        {
+            if (IsSlotLocked(agent.Id, h)) continue;
+            var hItem = buf[h];
+            var od = hItem.objectData;
+            if (od.objectID == ObjectID.None || od.amount <= 0) continue;
+
+            bool prot = IsProtectedItem(server, agent.Id, h, od, healingSet, emergencyFoodSlot, allowSurplusCookedDeposit: false, out _, out var info);
+            string typeName = info != null ? info.objectType.ToString() : "";
+            bool isEssentialHotbar = prot && !AIHandCapabilities.IsGearKind(typeName);
+            if (isEssentialHotbar) continue;
+
+            bool stackable = info != null && info.isStackable;
+            int maxStack = stackable ? DefaultMaxStack : 1;
+            int remaining = od.amount;
+
+            if (stackable)
+            {
+                for (int b = 10; b < mainEnd && remaining > 0; b++)
+                {
+                    var bItem = buf[b];
+                    var bod = bItem.objectData;
+                    if (bod.objectID != od.objectID || bod.variation != od.variation) continue;
+                    int space = maxStack - bod.amount;
+                    if (space <= 0) continue;
+                    int add = math.min(space, remaining);
+                    bod.amount += add;
+                    bItem.objectData = bod;
+                    buf[b] = bItem;
+                    AICombatCommander.InvalidateDurabilityLock(companion, b);
+                    remaining -= add;
+                }
+            }
+
+            if (remaining > 0)
+            {
+                for (int b = 10; b < mainEnd; b++)
+                {
+                    if (buf[b].objectID != ObjectID.None) continue;
+                    var movedOd = od;
+                    movedOd.amount = remaining;
+                    buf[b] = new ContainedObjectsBuffer { objectData = movedOd };
+                    AICombatCommander.InvalidateDurabilityLock(companion, b);
+                    remaining = 0;
+                    break;
+                }
+            }
+
+            if (remaining != od.amount)
+            {
+                if (remaining <= 0)
+                    buf[h] = default;
+                else
+                {
+                    od.amount = remaining;
+                    hItem.objectData = od;
+                    buf[h] = hItem;
+                }
+                AICombatCommander.InvalidateDurabilityLock(companion, h);
+                moved++;
+            }
+        }
+
+        // Step B: Promote unbroken weapons/tools, potions, or 1 stack of cooked rations from Bag into empty Hotbar slots
+        bool hotbarHasCooked = false;
+        for (int h = 0; h < 10 && h < mainEnd; h++)
+        {
+            var od = buf[h].objectData;
+            if (od.objectID == ObjectID.None || od.amount <= 0) continue;
+            var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+            if (info != null && IsCookedFoodItem(server, od, od.objectID.ToString(), info.objectType))
+            {
+                hotbarHasCooked = true;
+                break;
+            }
+        }
+
+        for (int h = 0; h < 10 && h < mainEnd; h++)
+        {
+            if (IsSlotLocked(agent.Id, h)) continue;
+            if (buf[h].objectID != ObjectID.None) continue;
+
+            int pickBag = -1;
+            bool pickedCooked = false;
+            for (int b = 10; b < mainEnd; b++)
+            {
+                if (IsSlotLocked(agent.Id, b)) continue;
+                var bod = buf[b].objectData;
+                if (bod.objectID == ObjectID.None || bod.amount <= 0) continue;
+                var bInfo = PugDatabase.GetObjectInfo(bod.objectID, bod.variation);
+                if (bInfo == null) continue;
+                string idName = bod.objectID.ToString();
+                string typeName = bInfo.objectType.ToString();
+                if (AIHandCapabilities.IsGearKind(typeName)) continue;
+
+                bool isWeaponOrTool = (AIHandCapabilities.IsWeapon(typeName) || AIHandCapabilities.IsMiningTool(typeName) || AIHandCapabilities.Holdable(typeName, idName))
+                    && !PlayerController.ItemIsBroken(bod);
+                bool isPotion = IsPotionOrHeal(idName, typeName, healingSet, bod.objectID, bod.variation);
+                bool isCooked = !hotbarHasCooked && IsCookedFoodItem(server, bod, idName, bInfo.objectType);
+
+                if (isWeaponOrTool || isPotion || isCooked)
+                {
+                    pickBag = b;
+                    pickedCooked = isCooked;
+                    break;
+                }
+            }
+
+            if (pickBag >= 0)
+            {
+                buf[h] = buf[pickBag];
+                buf[pickBag] = default;
+                AICombatCommander.InvalidateDurabilityLock(companion, h);
+                AICombatCommander.InvalidateDurabilityLock(companion, pickBag);
+                if (pickedCooked) hotbarHasCooked = true;
+                moved++;
+            }
+        }
+
+        return moved;
+    }
+
+    // Lock-safe companion backpack sort: operates ONLY on unlocked slots [10..bagEnd), never touching hotbar 0..9 or equipment slots.
+    internal static string SortCompanionBag(World server, AIAgent agent, Entity companion)
+    {
+        if (server == null || !server.IsCreated || agent == null || companion == Entity.Null)
+            return AILoc.T("ui.bag_unavail");
+        var em = server.EntityManager;
+        if (!em.Exists(companion) || !em.HasBuffer<ContainedObjectsBuffer>(companion))
+            return AILoc.T("ui.bag_unavail");
+
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(companion, false);
+        int bagEnd = AIEquipHelper.GetBagEnd(server, companion);
+        if (bagEnd <= 10 || bagEnd > buf.Length)
+            bagEnd = math.min(buf.Length, 40);
+
+        var eqSkip = new HashSet<int>();
+        if (em.HasComponent<EquipmentCD>(companion))
+        {
+            var eq = em.GetComponentData<EquipmentCD>(companion);
+            eqSkip.Add(eq.helmSlotIndex); eqSkip.Add(eq.breastSlotIndex); eqSkip.Add(eq.pantsSlotIndex);
+            eqSkip.Add(eq.necklaceSlotIndex); eqSkip.Add(eq.ring1SlotIndex); eqSkip.Add(eq.ring2SlotIndex);
+            eqSkip.Add(eq.offHandIndex); eqSkip.Add(eq.bagIndex); eqSkip.Add(eq.lanternIndex);
+        }
+
+        // Gather unlocked backpack slot indices
+        var unlocked = new List<int>(bagEnd);
+        for (int s = 10; s < bagEnd; s++)
+        {
+            if (eqSkip.Contains(s)) continue;
+            if (IsSlotLocked(agent.Id, s)) continue;
+            unlocked.Add(s);
+        }
+        if (unlocked.Count <= 1) return AILoc.F("notice.sorted_fmt", 0);
+
+        // Snapshot unlocked items
+        var items = new List<ContainedObjectsBuffer>(unlocked.Count);
+        for (int i = 0; i < unlocked.Count; i++)
+        {
+            var entry = buf[unlocked[i]];
+            if (entry.objectData.objectID != ObjectID.None)
+                items.Add(entry);
+        }
+
+        // Step A: Merge partial stacks of identical (objectID, variation) up to max stack size
+        for (int i = 0; i < items.Count; i++)
+        {
+            var a = items[i];
+            if (a.objectData.objectID == ObjectID.None) continue;
+            var info = PugDatabase.GetObjectInfo(a.objectData.objectID, a.objectData.variation);
+            if (info == null || !info.isStackable) continue;
+            int maxStack = DefaultMaxStack;
+            if (a.objectData.amount >= maxStack) continue;
+            for (int j = i + 1; j < items.Count; j++)
+            {
+                var b = items[j];
+                if (b.objectData.objectID != a.objectData.objectID || b.objectData.variation != a.objectData.variation) continue;
+                int room = maxStack - a.objectData.amount;
+                if (room <= 0) break;
+                int take = math.min(room, b.objectData.amount);
+                a.objectData.amount += take;
+                b.objectData.amount -= take;
+                items[i] = a;
+                if (b.objectData.amount <= 0) { items.RemoveAt(j); j--; }
+                else items[j] = b;
+            }
+        }
+
+        // Step B: Sort by category -> Rarity desc -> objectID asc -> amount desc
+        items.Sort((x, y) =>
+        {
+            int cx = SortCategory(server, x.objectData);
+            int cy = SortCategory(server, y.objectData);
+            if (cx != cy) return cx.CompareTo(cy);
+            var ix = PugDatabase.GetObjectInfo(x.objectData.objectID, x.objectData.variation);
+            var iy = PugDatabase.GetObjectInfo(y.objectData.objectID, y.objectData.variation);
+            int rx = ix != null ? (int)ix.rarity : 0;
+            int ry = iy != null ? (int)iy.rarity : 0;
+            if (rx != ry) return ry.CompareTo(rx);
+            int idCmp = ((int)x.objectData.objectID).CompareTo((int)y.objectData.objectID);
+            if (idCmp != 0) return idCmp;
+            return y.objectData.amount.CompareTo(x.objectData.amount);
+        });
+
+        // Write back to unlocked slots only, invalidating durability lock on any modified slot
+        int changed = 0;
+        for (int i = 0; i < unlocked.Count; i++)
+        {
+            int slot = unlocked[i];
+            ContainedObjectsBuffer next = i < items.Count ? items[i] : default;
+            var cur = buf[slot];
+            if (cur.objectData.objectID != next.objectData.objectID
+                || cur.objectData.variation != next.objectData.variation
+                || cur.objectData.amount != next.objectData.amount)
+            {
+                buf[slot] = next;
+                AICombatCommander.InvalidateDurabilityLock(companion, slot);
+                changed++;
+            }
+        }
+
+        return AILoc.F("notice.sorted_fmt", items.Count);
+    }
+
+    private static int SortCategory(World server, ObjectDataCD od)
+    {
+        var info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+        string idName = od.objectID.ToString();
+        string typeName = info != null ? info.objectType.ToString() : "";
+        if (AIHandCapabilities.IsWeapon(typeName) || AIHandCapabilities.IsMiningTool(typeName) || AIHandCapabilities.IsGearKind(typeName))
+            return 0; // Weapons / Tools / Gear
+        if (idName.Contains("Potion") || idName.Contains("Elixir") || idName.Contains("Bandage") || typeName.Contains("Healing"))
+            return 1; // Potions / Heals
+        if (info != null && info.objectType == ObjectType.Eatable)
+            return 2; // Food
+        if (idName.Contains("Key") || idName.Contains("Relic") || idName.Contains("Gem") || idName.Contains("Trophy")
+            || idName.Contains("Skull") || idName.Contains("Core") || idName.Contains("Idol") || idName.Contains("Ancient"))
+            return 3; // Keys / Valuables / Boss Loot
+        if (idName.Contains("Ore") || idName.Contains("Bar") || idName.Contains("Fiber") || idName.Contains("Scrap")
+            || idName.Contains("Ingot") || idName.Contains("Leather") || idName.Contains("Silk"))
+            return 4; // Ores / Bars / Materials
+        if (idName.Contains("Seed") || idName.Contains("Sapling") || idName.Contains("Plant") || idName.Contains("Flower"))
+            return 5; // Seeds / Plants
+        return 6; // Blocks / Walls / Misc
     }
 }

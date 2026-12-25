@@ -548,7 +548,11 @@ public sealed partial class CombatScriptSkill
         handedToOpen = false;
         if (target == null || AIWayLayer.Memory.InRespawnGrace(now)) return false;
         var reach = AIEdge.ReachOf(server, player, AIEdge.EnemyTile(server, target.Pos), target.Id, target.E);
-        if (!AICombatRules.EvaluateGuardHelp(server, player, target.E, target.Id, target.Pos, target.Dist, reach, now, AIBrain.CombatScriptRecoveryWait, out var ev, recheckWhileGuarding: true))
+        CombatGuardEval ev;
+        bool ok = _st.ProactiveEngage
+            ? AICombatRules.EvaluateProactiveEngage(server, player, target.E, target.Id, target.Pos, target.Dist, reach, now, AIBrain.CombatScriptRecoveryWait, out ev)
+            : AICombatRules.EvaluateGuardHelp(server, player, target.E, target.Id, target.Pos, target.Dist, reach, now, AIBrain.CombatScriptRecoveryWait, out ev, recheckWhileGuarding: true);
+        if (!ok)
             return false;
         if (ev.UseRanged) return false;
         if (ev.BreachPlan == null || ev.BreachPlan.Kind == GuardWayKind.Open)

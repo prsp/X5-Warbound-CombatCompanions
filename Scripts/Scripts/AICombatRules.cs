@@ -423,7 +423,15 @@ public static class AICombatRules
             int armSlot = -1; bool useRanged = false; int perSwing = 0;
             GuardBreachPlan breachPlan = null;
             bool meleeFastOpen = false;
-            if (!boss && meleeSlot >= 0 && meleePreOk)
+            bool preferRanged = !boss && rangedSlot >= 0 && rangedPreOk && (!reach.comes || (reach.steps > 0 && reach.steps > dist * 2.2f));
+            if (preferRanged)
+            {
+                armSlot = rangedSlot;
+                useRanged = true;
+                perSwing = rangedPerSwing;
+                breachPlan = null;
+            }
+            if (!boss && armSlot < 0 && meleeSlot >= 0 && meleePreOk)
             {
                 float3 mePos = AIBody.Pos(server, player);
                 int2 meTile = AIEdge.StandTile(server, mePos);
@@ -527,6 +535,130 @@ public static class AICombatRules
             eval.Why = "평가 오류";
             return false;
         }
+    }
+
+    // Evaluates proactive ranged engagement across water/pits (<= 11.5 tiles) OR strict natural-wall pickaxe breach (<= 7.5 tiles, DigNatural only, max 3 walls, zero base walls).
+    public static bool EvaluateProactiveEngage(World server, Entity player, Entity foe, ObjectID id, float3 pos, float dist, EnemyReach reach, float now, bool recoveryWait, out CombatGuardEval eval)
+    {
+        eval = new CombatGuardEval { ArmSlot = -1, HitsICanTake = int.MaxValue, MaxHpHitsICanTake = int.MaxValue, Why = "" };
+        var P = CombatScriptParams.Default;
+        try
+        {
+            var em = server.EntityManager;
+            if (foe == Entity.Null || !em.Exists(foe)) return false;
+            var foeKey = AIBrain.EntityKey(foe);
+            if (AIBrain.CombatScriptGuardBreachCooldowns.IsFoeBlocked(foeKey, now)) return false;
+
+            var sense = AICombatSense.Cur;
+            AICombatSense.Foe sf = null;
+            if (sense != null) sense.By.TryGetValue(foe, out sf);
+            if (sf == null)
+            {
+                sf = new AICombatSense.Foe
+                {
+                    E = foe, Id = id, Name = id.ToString(), Pos = pos, Dist = dist,
+                    Kind = AICombatSense.KindOf(em, foe, id),
+                    Hp = em.HasComponent<HealthCD>(foe) ? em.GetComponentData<HealthCD>(foe).health : 0,
+                };
+                if (em.HasComponent<LevelCD>(foe)) sf.Level = em.GetComponentData<LevelCD>(foe).level;
+            }
+            bool boss = (sf.Kind != null && sf.Kind.Boss) || AICombatSense.IsBossEntity(em, foe, id);
+            if (boss) return false;
+
+            int myHp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : (sense != null ? sense.Hp : 0);
+            int myMaxHp = em.HasComponent<HealthCD>(player) ? AIExperience.MaxHp(em, player, em.GetComponentData<HealthCD>(player)) : 0;
+            float hpRatio = myMaxHp > 0 && myHp > 0 ? myHp / (float)myMaxHp : 0f;
+            var me = MyEffects(server, player, now);
+            var red = AICombatArms.ReductionOf(server, sf);
+            int seen = AIBrain.CombatScriptSeen(foe.Index);
+
+            // 1. Cross-Water / Cross-Pit Ranged Engagement (<= 11.5 tiles, prefer ranged when !comes or detour > 2.2x)
+            if (dist <= 11.5f && dist <= P.ShootMaxTiles && (!reach.comes || (reach.steps > 0 && reach.steps > dist * 2.2f)) && sense != null)
+            {
+                if (now - sense.Now > 0.5f) sense.Me = AIBody.Pos(server, player);
+                AICombatSense.Ground(server, player, sense, now);
+                if (CombatScriptSkill.FireLineOf(server, player, sense, sf, null, now).Open)
+                {
+                    int rslot = AICombatArms.PickRangedQuiet(server, player, -1);
+                    if (rslot >= 0 && em.HasBuffer<ContainedObjectsBuffer>(player))
+                    {
+                        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+                        if (rslot < buf.Length && buf[rslot].objectID != ObjectID.None && !PlayerController.ItemIsBroken(buf[rslot].objectData))
+                        {
+                            var di = red; di.Me = me;
+                            di.HasStats = AIVitals.HitStats(AIVitals.HitKey(buf[rslot].objectID, false), out di.StatsPerHit, out _);
+                            if (AIVitals.WeaponData(server, buf[rslot].objectID, out int wd, out _, buf[rslot].variation)) di.WeaponBase = wd;
+                            var rd = AICombatFacts.PerSwing(di);
+                            if (!rd.NoDamage && rd.PerSwingLow > 0)
+                            {
+                                int oneHit = AICombatFacts.Taken(TakenIn(server, player, sf, me, myMaxHp, seen, rslot, now), P).OneHit;
+                                int hict = AICombatFacts.HitsICanTake(myHp, oneHit);
+                                int maxHict = myMaxHp > 0 ? AICombatFacts.HitsICanTake(myMaxHp, oneHit) : int.MaxValue;
+                                var call = AICombatDecide.GuardRule(new CombatEngageFacts
+                                {
+                                    HasWeapon = true, Boss = false, NoDamage = false,
+                                    HitsICanTake = hict, MaxHpHitsICanTake = maxHict,
+                                    HpRatio = hpRatio, OnlyOthers = true, RecoveryWait = recoveryWait,
+                                }, P);
+                                if (call.Decided && call.Fight)
+                                {
+                                    eval = new CombatGuardEval
+                                    {
+                                        Allow = true, ArmSlot = rslot, UseRanged = true, PerSwing = rd.PerSwingLow,
+                                        HitsICanTake = hict, MaxHpHitsICanTake = maxHict, BreachPlan = null,
+                                        Why = "물/장애물 너머 원거리 선제 교전",
+                                    };
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Proactive Pickaxe Natural-Wall Breach (<= 7.5 tiles, strictly DigNatural only, <= 3 walls, zero base walls)
+            if (dist <= 7.5f && (!reach.comes || reach.steps > 16))
+            {
+                var arms = AICombatArms.Read(server, player, null);
+                int k = AICombatDecide.PickWeapon(arms, sf.Hp, me, red, P, out _);
+                if (k >= 0)
+                {
+                    var d = AICombatDecide.ArmSwing(arms[k], me, red);
+                    if (!d.NoDamage && d.PerSwingLow > 0)
+                    {
+                        int meleeSlot = arms[k].Slot;
+                        int oneHit = AICombatFacts.Taken(TakenIn(server, player, sf, me, myMaxHp, seen, meleeSlot, now), P).OneHit;
+                        int hict = AICombatFacts.HitsICanTake(myHp, oneHit);
+                        int maxHict = myMaxHp > 0 ? AICombatFacts.HitsICanTake(myMaxHp, oneHit) : int.MaxValue;
+                        var call = AICombatDecide.GuardRule(new CombatEngageFacts
+                        {
+                            HasWeapon = true, Boss = false, NoDamage = false,
+                            HitsICanTake = hict, MaxHpHitsICanTake = maxHict,
+                            HpRatio = hpRatio, OnlyOthers = true, RecoveryWait = recoveryWait,
+                        }, P);
+                        if (call.Decided && call.Fight && AICombatArms.PeekPick(server, player, meleeSlot, -1, out _, out _))
+                        {
+                            float3 mePos = AIBody.Pos(server, player);
+                            int2 meTile = AIEdge.StandTile(server, mePos);
+                            int2 foeTile = AIEdge.EnemyTile(server, pos);
+                            var plan = PlanGuardBreach(server, player, mePos, meTile, foeTile, reach, meleeSlot, -1, now, bypassCache: false);
+                            if (plan != null && plan.Kind == GuardWayKind.DigNatural && plan.Walls != null && plan.Walls.Count > 0 && plan.Walls.Count <= 3)
+                            {
+                                eval = new CombatGuardEval
+                                {
+                                    Allow = true, ArmSlot = meleeSlot, UseRanged = false, PerSwing = d.PerSwingLow,
+                                    HitsICanTake = hict, MaxHpHitsICanTake = maxHict, BreachPlan = plan,
+                                    Why = $"자연벽 {plan.Walls.Count}칸 돌파 교전",
+                                };
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        catch { return false; }
     }
 
     // Builds the 25x25 breach snapshot and runs Core/AIGuardBreach 3-pass planning.

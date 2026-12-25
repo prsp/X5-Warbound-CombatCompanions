@@ -154,6 +154,7 @@ public struct BossFrameIn
     public float AimX;
     public float AimY;
     public bool AimLineOpen;
+    public bool PartyAssistLock;
 }
 
 public struct BossStepOut
@@ -372,12 +373,12 @@ public static class AICombatBoss
         ObjectId = id,
         Name = name,
         Caps = BossCapabilities.JumpLandingBox,
-        ResetRadius = 25f,
-        SafeRadius = 20f,
-        RangedMin = 7.0f,
-        RangedMax = 12.0f,
-        MeleeMin = 5.0f,
-        MeleeMax = 7.0f,
+        ResetRadius = 18.0f,
+        SafeRadius = 14.5f,
+        RangedMin = 5.5f,
+        RangedMax = 9.0f,
+        MeleeMin = 3.5f,
+        MeleeMax = 4.3f,
         BodyRadius = 1.8f,
         SenseRange = BossSenseRange,
     };
@@ -425,6 +426,21 @@ public static class AICombatBoss
         return false;
     }
 
+    public static BossSpec MakeFallbackSpec(int objectId, string name) => new BossSpec
+    {
+        ObjectId = objectId,
+        Name = string.IsNullOrEmpty(name) ? $"Boss#{objectId}" : name,
+        Caps = BossCapabilities.None,
+        ResetRadius = 0f,
+        SafeRadius = 0f,
+        RangedMin = 6.5f,
+        RangedMax = 11.5f,
+        MeleeMin = 3.0f,
+        MeleeMax = 5.0f,
+        BodyRadius = 1.8f,
+        SenseRange = 24f,
+    };
+
     public static bool TryGetSpec(int objectId, out BossSpec spec)
     {
         for (int i = 0; i < SupportedSpecs.Length; i++)
@@ -461,12 +477,13 @@ public static class AICombatBoss
         }
         if (!s.HasHost) return false;
         if (s.HostWasLastAttacker) return true;
-        return s.BossInCombat && s.BossDamaged && !s.BossIsReseting
-            && (s.BossTargetsHost || (s.HostInArena && s.HostHitRecently));
+        if (s.BossInCombat && !s.BossIsReseting && s.HostInArena && (s.BossDamaged || s.HostHitRecently || s.BossTargetsHost))
+            return true;
+        return s.BossInCombat && s.BossDamaged && !s.BossIsReseting && s.BossTargetsHost;
     }
 
     public static bool BossAllowed(int objectId, bool hostEngaged, bool isHuntTarget)
-        => IsSupported(objectId) && (hostEngaged || isHuntTarget);
+        => hostEngaged || isHuntTarget;
 
     // True when at least one boss is in mine and every boss in mine is explicitly allowed.
     public static bool AllBossesAllowed(IReadOnlyList<CombatThreatInfo> mine)
@@ -532,7 +549,9 @@ public static class AICombatBoss
         bool invulnOrHeal,
         bool lineBlocked,
         BossMemory m,
-        out string why)
+        out string why,
+        float noProgressLimit = StallNoProgressSeconds,
+        bool partyAssistLock = false)
     {
         why = "";
         if (m == null) return false;
@@ -551,7 +570,7 @@ public static class AICombatBoss
             m.BlockedSince = -1f;
         }
 
-        if (curArenaDist > safeRadius + 1f)
+        if (!partyAssistLock && curArenaDist > safeRadius + 1f)
         {
             if (m.OutsideSince < 0f || curArenaDist < m.BestOutsideDist - 0.5f)
             {
@@ -573,7 +592,7 @@ public static class AICombatBoss
         if (!invulnOrHeal && !hpProgress && (lineBlocked || allWaysBlocked))
         {
             if (m.NoProgressSince < 0f) m.NoProgressSince = now;
-            else if (now - m.NoProgressSince >= StallNoProgressSeconds)
+            else if (now - m.NoProgressSince >= noProgressLimit)
             {
                 why = "벽 막힘 무진척 정체";
                 return true;
@@ -704,22 +723,30 @@ public static class AICombatBoss
         if (!Norm(ref faceAimX, ref faceAimY)) { faceAimX = faceBossX; faceAimY = faceBossY; }
         bool aimLineOpen = hasAim ? f.AimLineOpen : f.BossLineOpen;
 
+        bool forceArenaEvadeHeal = false;
         if (ShouldGiveUp(f.HasEmergencyRecovery, f.HpFrac, f.ConsecutiveDowns))
         {
-            float ax = f.MeX - f.BossX, ay = f.MeY - f.BossY;
-            if (!Norm(ref ax, ref ay)) { ax = f.MeX - f.ArenaX; ay = f.MeY - f.ArenaY; if (!Norm(ref ax, ref ay)) { ax = 1f; ay = 0f; } }
-            o.Action = BossAction.Retreat;
-            o.MoveX = ax; o.MoveY = ay;
-            o.FaceX = faceAimX; o.FaceY = faceAimY;
-            o.Why = f.ConsecutiveDowns >= GiveUpDowns ? "연속 2회 쓰러짐" : "회복 수단 소진·체력 부족";
-            return o;
+            if (f.PartyAssistLock)
+            {
+                forceArenaEvadeHeal = true;
+            }
+            else
+            {
+                float ax = f.MeX - f.BossX, ay = f.MeY - f.BossY;
+                if (!Norm(ref ax, ref ay)) { ax = f.MeX - f.ArenaX; ay = f.MeY - f.ArenaY; if (!Norm(ref ax, ref ay)) { ax = 1f; ay = 0f; } }
+                o.Action = BossAction.Retreat;
+                o.MoveX = ax; o.MoveY = ay;
+                o.FaceX = faceAimX; o.FaceY = faceAimY;
+                o.Why = f.ConsecutiveDowns >= GiveUpDowns ? "연속 2회 쓰러짐" : "회복 수단 소진·체력 부족";
+                return o;
+            }
         }
 
         int hazCount = f.Hazards != null ? Math.Min(f.HazardCount, f.Hazards.Length) : 0;
         bool inHazard = CountHazardsAt(f.MeX, f.MeY, f.Hazards, hazCount) > 0;
         bool meleeWindupEvade = f.Spec.EvadesMeleeWindup && f.Spec.MeleeEvadeDist > 0f && f.BossMeleeWinding && bossDist <= f.Spec.MeleeEvadeDist;
         bool teleportEvade = f.Spec.DetectPositionJumpTeleport && f.Spec.TeleportEvadeDist > 0f && f.BossJustTeleported && bossDist < f.Spec.TeleportEvadeDist;
-        bool needHeal = f.WantEatNow;
+        bool needHeal = f.WantEatNow || forceArenaEvadeHeal;
         bool invuln = f.PhaseInvulnerable;
 
         bool groundBuilt = g != null && g.Built;
@@ -875,10 +902,17 @@ public static class AICombatBoss
     {
         if (f.PhaseInvulnerable)
             return false;
-        if (f.Spec.HasJumpLandingBox
-            && f.SlimePhase != BossSlimePhase.IdleAfterLanding
-            && f.SlimePhase != BossSlimePhase.None)
-            return false;
+        if (f.Spec.HasJumpLandingBox)
+        {
+            if (f.SlimePhase == BossSlimePhase.InAir || f.SlimePhase == BossSlimePhase.Landing)
+                return false;
+            if (f.SlimePhase == BossSlimePhase.Anticipation)
+            {
+                int hc = f.Hazards != null ? Math.Min(f.HazardCount, f.Hazards.Length) : 0;
+                if (CountHazardsAt(f.MeX, f.MeY, f.Hazards, hc) > 0)
+                    return false;
+            }
+        }
         if (f.Spec.MortarBlocksMelee && f.BossMortarActive)
             return false;
         if (f.Spec.EvadesMeleeWindup && f.BossMeleeWinding)

@@ -27,6 +27,9 @@ public static class AICombatArms
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
         int end = hotbarOnly ? Math.Min(10, buf.Length) : AIBody.MainEnd(em, player, buf.Length);
         var P = CombatScriptParams.Default;
+        bool hasRangedReady = HasAffordableRanged(server, player);
+        bool isRangedClass = AIAgent.Cur?.Id == "gemini" || AIAgent.Cur?.Id == "grok";
+        bool hasRealMelee = false;
         for (int k = 0; k < end; k++)
         {
             var it = buf[k];
@@ -36,7 +39,9 @@ public static class AICombatArms
             if (AIShare.SortCarried(buf, it.objectID)) continue;   // 상자분류정리 K7 review-k7 F2: a sort carry is no arm of mine (off: never)
             string type = info.objectType.ToString();
             if (!AIHandCapabilities.IsWeapon(type) && !AICombatDecide.DamagingTool(type)) continue;
-            var a = new CombatArm { Slot = k, Id = it.objectID.ToString(), Type = type, Broken = PlayerController.ItemIsBroken(it.objectData) };
+            bool broken = PlayerController.ItemIsBroken(it.objectData);
+            if (type == "MeleeWeapon" && !broken) hasRealMelee = true;
+            var a = new CombatArm { Slot = k, Id = it.objectID.ToString(), Type = type, Broken = broken };
             if (AICombatDecide.MeleeArm(type, a.Broken))
             {
                 if (AIVitals.WeaponData(server, it.objectID, out int d, out _, it.variation)) a.Base = d;
@@ -46,6 +51,13 @@ public static class AICombatArms
                 if (st != null && k == st.MeleeSlot) { a.Current = true; a.SeenSum = st.MyHitSum; a.SeenN = st.MyHitN; }
             }
             res.Add(a);
+        }
+        if (hasRangedReady)
+        {
+            if (isRangedClass)
+                res.RemoveAll(x => AICombatDecide.MeleeArm(x.Type, x.Broken));
+            else if (!hasRealMelee)
+                res.RemoveAll(x => AICombatDecide.DamagingTool(x.Type));
         }
         return res;
     }
@@ -218,6 +230,7 @@ public static class AICombatArms
     {
         if (_rangedKind.TryGetValue((id, variation), out var c)) return c;
         c = new CombatRangedArm { Id = id.ToString(), Type = type };
+        bool prefabChecked = false;
         try
         {
             var em = server.EntityManager;
@@ -230,6 +243,7 @@ public static class AICombatArms
                     if (p == Entity.Null) p = PugDatabase.GetPrimaryPrefabEntity(id, bank, 0);
                     if (p != Entity.Null)
                     {
+                        prefabChecked = true;
                         c.Read = true;
                         c.Mana = em.HasComponent<ConsumesManaCD>(p);
                         c.ManaCost = c.Mana ? em.GetComponentData<ConsumesManaCD>(p).manaCost : 0;
@@ -252,8 +266,11 @@ public static class AICombatArms
             }
         }
         catch (Exception e) { c.Read = false; AIPlayerSpikeMod.LogError($"combat script: the ranged weapon {id} could not be read (no candidate)", e); }
-        if (c.Read) _rangedKind[(id, variation)] = c;
-        AIPlayerSpikeMod.Log($"COMBAT-SCRIPT ranged kind {id}:{variation} type={type} read={(c.Read ? 1 : 0)} mana={(c.Mana ? 1 : 0)} manaCost={c.ManaCost} curved={(c.Curved ? 1 : 0)} bend={(string.IsNullOrEmpty(c.Bend) ? "-" : c.Bend)} windupBounce={(c.WindupBounce ? 1 : 0)} warmup={(c.Warmup ? 1 : 0)} explosion={c.Explosion} recoil={c.Recoil:F2} extra={c.Extra} cooldown={c.Cooldown:0.##} maxDurability={c.MaxDurability} candidate={(AICombatFire.RangedOk(c, out string w) ? 1 : 0)}{(w != "" ? " (" + w + ")" : "")} (원거리 R1, once per kind)");
+        if (prefabChecked)
+        {
+            _rangedKind[(id, variation)] = c;
+            AIPlayerSpikeMod.Log($"COMBAT-SCRIPT ranged kind {id}:{variation} type={type} read={(c.Read ? 1 : 0)} mana={(c.Mana ? 1 : 0)} manaCost={c.ManaCost} curved={(c.Curved ? 1 : 0)} bend={(string.IsNullOrEmpty(c.Bend) ? "-" : c.Bend)} windupBounce={(c.WindupBounce ? 1 : 0)} warmup={(c.Warmup ? 1 : 0)} explosion={c.Explosion} recoil={c.Recoil:F2} extra={c.Extra} cooldown={c.Cooldown:0.##} maxDurability={c.MaxDurability} candidate={(AICombatFire.RangedOk(c, out string w) ? 1 : 0)}{(w != "" ? " (" + w + ")" : "")} (원거리 R1, once per kind)");
+        }
         return c;
     }
     // 검수 r1-1 I1: what bends or returns a projectile (its prefab), comma separated; "" straight. PingPongProjectileCD is the projectile's

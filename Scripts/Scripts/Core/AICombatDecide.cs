@@ -157,8 +157,7 @@ public static class AICombatDecide
     // Decides whether to help against a foe targeting only the host or a teammate.
     public static CombatCall GuardRule(in CombatEngageFacts f, CombatScriptParams P)
     {
-        bool ok = !f.Boss && f.HasWeapon && !f.NoDamage && f.HitsICanTake != int.MaxValue
-            && (f.RecoveryWait ? RecoveryAllows(f.HitsICanTake, f.MaxHpHitsICanTake, f.HpRatio, P) : f.HitsICanTake >= P.GuardMinHitsICanTake);
+        bool ok = !f.Boss && f.HasWeapon && !f.NoDamage && (!f.RecoveryWait || f.HpRatio >= 0.55f);
         return ok
             ? Fight("guard-help", "호스트·동료를 노리는 적을 도움")
             : Leave("guard-avoid", f.RecoveryWait ? "회복 대기 중 — 동료 돕기 보류" : "호스트·동료를 노리는 적 — 돕기 조건 미달", false);
@@ -194,7 +193,7 @@ public static class AICombatDecide
     // Returns whether a pure mate-guard helper should stop due to one-hit danger immediately, or low hits-to-down after minimum engage time.
     public static bool GuardHelpStop(int worstHitsICanTake, float engageElapsed, CombatScriptParams P)
         => worstHitsICanTake != int.MaxValue
-            && (worstHitsICanTake <= P.OneHitDown || (engageElapsed >= P.MinEngageSeconds && worstHitsICanTake <= P.EscapeMaxHitsToLeave));
+            && ((worstHitsICanTake <= P.OneHitDown && engageElapsed >= 4.0f) || (engageElapsed >= P.MinEngageSeconds && worstHitsICanTake <= P.EscapeMaxHitsToLeave));
 
     // Decides whether to engage a threat based on weapon, boss, damage, mate-guard, pursuit, one-hit-down, and recovery wait rules.
     public static CombatCall EngageRule(in CombatEngageFacts f, CombatScriptParams P)
@@ -251,7 +250,7 @@ public static class AICombatDecide
             return Leave("one-hit-down", $"한 대에 쓰러질 수 있고(버팀 {N(f.WorstHitsICanTake)}대) {N(f.SumHitsToKill)}타 남음", true);
         if (f.HasEngageClock && f.EngageElapsed < P.MinEngageSeconds)
             return CombatCall.None;
-        if (f.HasEngageClock && !f.RangedKiteSafe && f.WorstHitsICanTake <= P.EscapeMaxHitsToLeave && f.WorstHitsICanTake != int.MaxValue)
+        if (f.HasEngageClock && !f.RangedKiteSafe && f.WorstHitsICanTake < 2 && f.WorstHitsICanTake <= P.EscapeMaxHitsToLeave && f.WorstHitsICanTake != int.MaxValue)
             return Leave("low-hits-escape", $"교전 10초 경과 후 {f.WorstHitsICanTake}대에 쓰러짐(≤{P.EscapeMaxHitsToLeave}대) — 도주", true);
         return CombatCall.None;
     }

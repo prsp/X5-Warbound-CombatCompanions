@@ -24,6 +24,8 @@ public static class AICombatCommander
         public CompanionMode Mode = CompanionMode.CombatAssist;
         public string StewardWorldLoaded = "";
         public float NextCheckAt;
+        public float NextRationCheckAt;
+        public float PendingRespawnRejoinAt;
         public float NextTeleportAt;
         public bool Announced;
         public bool Escorting;
@@ -50,6 +52,8 @@ public static class AICombatCommander
         // Stance-aware Mining Assist (v1.1) — per companion
         public bool MiningAssist;
         public float NextMineCheckAt;
+        public float AssistGraceUntil;
+        public float LastHostHeldPickAt;
         public bool MineAssistActive;
         public int2 MineAssistTarget;
         public float2 LastHostPosForMine;
@@ -99,13 +103,13 @@ public static class AICombatCommander
 
     private static readonly Dictionary<string, State> States = new Dictionary<string, State>();
 
-    // Spacious 4-corner formation offsets around the host (x, z in tiles) leaving room for X5MultiPet companions.
+    // Compact sector hints around the host (x, z in tiles) for mining/forage/teleport/escort landing (~1.95 tiles).
     private static readonly float2[] FormationOffsets =
     {
-        new float2(-2.1f, -1.7f), // 0: Tank (top-left, ~2.70 tiles)
-        new float2( 2.1f, -1.7f), // 1: Fighter (top-right, ~2.70 tiles)
-        new float2(-2.1f,  2.0f), // 2: Mage (bottom-left, ~2.90 tiles)
-        new float2( 2.1f,  2.0f), // 3: Ranger (bottom-right, ~2.90 tiles)
+        new float2(-1.5f, -1.2f), // 0: Tank
+        new float2( 1.5f, -1.2f), // 1: Fighter
+        new float2(-1.5f,  1.3f), // 2: Mage
+        new float2( 1.5f,  1.3f), // 3: Ranger
     };
 
     // Escort offsets while the host is riding a boat, minecart, vehicle, or mount.
@@ -556,6 +560,8 @@ public static class AICombatCommander
             s.WasDown = false;
             s.PendingGraveCheck = true;
             s.GraveCheckUntil = now + 1.5f;
+            s.PendingRespawnRejoinAt = now + 1.2f;
+            s.NextRationCheckAt = 0f;
         }
 
         if (s.PendingGraveCheck)
@@ -602,10 +608,34 @@ public static class AICombatCommander
         }
     }
 
+    private static bool _hostWasDead;
+    private static float _hostHoldCombatUntil;
+
     public static void Tick(World server, Entity player, float now)
     {
         if (!AIPlanner.BridgeDisabled) return;
         var s = StateOf(AIAgent.Cur);
+        // Track host death / revive window so surviving companions hold the line (~20s) instead of auto-catchup teleporting.
+        try
+        {
+            Entity trackHost = AIBody.HostEntity(server);
+            var emH = server.EntityManager;
+            if (trackHost != Entity.Null && emH.Exists(trackHost) && emH.HasComponent<HealthCD>(trackHost))
+            {
+                bool hostDeadNow = emH.GetComponentData<HealthCD>(trackHost).health <= 0;
+                if (hostDeadNow)
+                {
+                    _hostWasDead = true;
+                    _hostHoldCombatUntil = now + 20f;
+                }
+                else if (_hostWasDead)
+                {
+                    _hostWasDead = false;
+                    _hostHoldCombatUntil = now + 20f;
+                }
+            }
+        }
+        catch { }
         EnsureWorldStewardLoaded(server, player, s);
         if (!s.Announced)
         {
@@ -625,6 +655,15 @@ public static class AICombatCommander
         // Never repairs newly-equipped items (prevents free-repair exploit) and never touches the host or X5MultiPet.
         MaintainDurability(server, player, s);
 
+        // Auto 20 cooked-meal ration resupply from nearby chests (runs for ALL online modes: CombatAssist, BaseSteward, Idle).
+        if (now >= s.NextRationCheckAt)
+        {
+            int idx = AIAgent.Cur != null ? AIAgent.Cur.Index : 0;
+            s.NextRationCheckAt = now + 3.0f + idx * 0.4f;
+            try { AISmartQuickStack.TidyHotbarMaterialsToBag(server, AIAgent.Cur, player); } catch { }
+            try { AISmartQuickStack.TryResupplyCookedRations(server, AIAgent.Cur, player); } catch { }
+        }
+
         if (s.Mode == CompanionMode.BaseSteward)
         {
             if (s.Escorting) EndEscort(server, player, now, s);
@@ -637,6 +676,33 @@ public static class AICombatCommander
         {
             if (s.Escorting) EndEscort(server, player, now, s);
             return;
+        }
+
+        // Post-respawn rejoin: after grave restore + 1.2s ration top-up at Core, immediately rejoin distant host/boss.
+        if (!s.PendingGraveCheck && s.PendingRespawnRejoinAt > 0f && now >= s.PendingRespawnRejoinAt)
+        {
+            s.PendingRespawnRejoinAt = 0f;
+            Entity rejoinHost = AIBody.HostEntity(server);
+            var emR = server.EntityManager;
+            if (!_hostWasDead && rejoinHost != Entity.Null && emR.Exists(rejoinHost)
+                && emR.HasComponent<LocalTransform>(rejoinHost) && emR.HasComponent<LocalTransform>(player)
+                && (!emR.HasComponent<HealthCD>(rejoinHost) || emR.GetComponentData<HealthCD>(rejoinHost).health > 0))
+            {
+                float3 myP = emR.GetComponentData<LocalTransform>(player).Position;
+                float3 hostP = emR.GetComponentData<LocalTransform>(rejoinHost).Position;
+                if (math.distance(myP.xz, hostP.xz) > 14f)
+                {
+                    try { AISmartQuickStack.TryResupplyCookedRations(server, AIAgent.Cur, player); } catch { }
+                    AIBrain.CombatScriptOnRespawnEvacuateDone();
+                    try { AIWayLayer.Memory.ClearBossFledNear(hostP.x, hostP.z, 45f); } catch { }
+                    if (TeleportToHost(server, player, rejoinHost, now, "respawn-rejoin"))
+                    {
+                        s.NextTeleportAt = now + 6f;
+                        AIBrain.CombatScriptWakeObserve();
+                        return;
+                    }
+                }
+            }
         }
 
         // Approach B: Auto-Escort Follow when the host is riding a Boat, Minecart, Vehicle, or Mount.
@@ -688,7 +754,11 @@ public static class AICombatCommander
                     float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
                     if (math.distance(mePos, hostPos) > 30f)
                     {
-                        if (TeleportToHost(server, player, host, now, "auto-catchup"))
+                        if ((_hostWasDead || now < _hostHoldCombatUntil) && AIBrain.InCombatNow)
+                        {
+                            s.NextTeleportAt = now + 1f;
+                        }
+                        else if (TeleportToHost(server, player, host, now, "auto-catchup"))
                             s.NextTeleportAt = now + 10f;
                         else
                             s.NextTeleportAt = now + 3f;
@@ -747,6 +817,7 @@ public static class AICombatCommander
 
     public static int RecallAll(World server)
     {
+        _hostHoldCombatUntil = 0f;
         if (server == null || !server.IsCreated) return 0;
         Entity host = AIBody.HostEntity(server);
         if (host == Entity.Null) return 0;
@@ -1088,7 +1159,19 @@ public static class AICombatCommander
         }
     }
 
-    // Gentle anti-overlap separation + formation spread + short idle wander.
+    private static bool IsStepWalkable(AITileReader tr, float2 nextPos)
+    {
+        if (!tr.Ok) return true;
+        try
+        {
+            int2 tile = new int2((int)math.round(nextPos.x), (int)math.round(nextPos.y));
+            tr.Read(tile, out var c);
+            return c.Walkable && !c.HasWall && !c.HasFence && !c.HasRoot && !(c.HasWater && !c.HasBridge);
+        }
+        catch { return false; }
+    }
+
+    // Free-form natural spacing + calm local idle wander with wall-aware narrow-tunnel handling.
     // Only touches ci.movementDirection when the companion is standing still and not attacking/interacting.
     internal static void ApplySpreadAndWander(World server, Entity player, float now, ref ClientInput ci)
     {
@@ -1109,7 +1192,7 @@ public static class AICombatCommander
             AISummonAssist.ApplyInput(server, player, now, ref ci);
             if (AISummonAssist.IsCasting(meAgent)) return;
         }
-        // Do not fight an active MineSkill, FishSkill, FarmSkill, SmeltSkill, CookSkill, RootSkill, TakeSkill or Forage BreakSkill with anti-overlap/formation/wander vectors.
+        // Do not fight an active MineSkill, FishSkill, FarmSkill, SmeltSkill, CookSkill, RootSkill, TakeSkill or Forage BreakSkill with spacing/wander vectors.
         var curSpread = AIBody.PeekCurrent();
         if (curSpread != null && curSpread.Status == SkillStatus.Running
             && (curSpread is FishSkill || curSpread is MineSkill || curSpread is FarmSkill || curSpread is SmeltSkill || curSpread is CookSkill || curSpread is RootSkill || curSpread is TakeSkill))
@@ -1126,8 +1209,9 @@ public static class AICombatCommander
         int myIdx = meAgent != null ? meAgent.Index : 0;
         var s = sf;
         float2 me = em.GetComponentData<LocalTransform>(player).Position.xz;
+        var tr = new AITileReader(em);
 
-        // 1. Anti-overlap separation from other online AI companions (priority 1)
+        // 1. Soft Personal-Space Separation ONLY when truly overlapping
         float2 sep = float2.zero;
         int nearCount = 0;
         foreach (var other in AIAgent.All)
@@ -1138,16 +1222,15 @@ public static class AICombatCommander
             float2 op = em.GetComponentData<LocalTransform>(oe).Position.xz;
             float2 delta = me - op;
             float dist = math.length(delta);
-            if (dist < 2.0f)
+            if (dist < 1.12f)
             {
                 if (dist < 0.05f)
                 {
-                    // Exact same tile: deterministic radial split by companion index
                     float angle = (myIdx * 1.5707963f) + 0.4f;
                     delta = new float2(math.cos(angle), math.sin(angle));
                     dist = 1f;
                 }
-                sep += (delta / dist) * (2.0f - dist);
+                sep += (delta / dist) * (1.12f - dist);
                 nearCount++;
             }
         }
@@ -1160,7 +1243,7 @@ public static class AICombatCommander
         {
             float2 dHost = me - hostPos;
             float distHost = math.length(dHost);
-            if (distHost < 1.35f)
+            if (distHost < 1.08f)
             {
                 if (distHost < 0.05f)
                 {
@@ -1168,62 +1251,40 @@ public static class AICombatCommander
                     dHost = new float2(math.cos(angle), math.sin(angle));
                     distHost = 1f;
                 }
-                sep += (dHost / distHost) * (1.35f - distHost);
+                sep += (dHost / distHost) * (1.08f - distHost);
                 nearCount++;
             }
         }
 
-        if (nearCount > 0 && math.lengthsq(sep) > 0.01f)
+        if (nearCount > 0 && math.length(sep) > 0.08f)
         {
             s.WanderUntil = 0f;
-            ci.movementDirection = math.normalize(sep) * 0.75f;
+            float2 dir = math.normalize(sep);
+            if (!IsStepWalkable(tr, me + dir * 0.55f))
+            {
+                float2 slideX = math.abs(dir.x) > 0.1f ? new float2(dir.x > 0f ? 1f : -1f, 0f) : float2.zero;
+                float2 slideY = math.abs(dir.y) > 0.1f ? new float2(0f, dir.y > 0f ? 1f : -1f) : float2.zero;
+                if (math.lengthsq(slideX) > 0.5f && IsStepWalkable(tr, me + slideX * 0.55f))
+                    dir = slideX;
+                else if (math.lengthsq(slideY) > 0.5f && IsStepWalkable(tr, me + slideY * 0.55f))
+                    dir = slideY;
+                else
+                    return; // Narrow tunnel / boxed by walls: stay calm in place (zero stutter)
+            }
+            ci.movementDirection = dir * 0.40f;
             return;
         }
 
-        // 2. Formation spread around the host while in CombatAssist and near the host
-        if (s.Mode == CompanionMode.CombatAssist && hasHost)
-        {
-            float distToHost = math.distance(me, hostPos);
-            if (distToHost < 5.5f)
-            {
-                float2 offset = FormationOffsets[myIdx % FormationOffsets.Length];
-                float2 spot = hostPos + offset;
-                float2 toSpot = spot - me;
-                float spotDist = math.length(toSpot);
-                if (spotDist > 1.0f && spotDist < 4.5f)
-                {
-                    // Avoid fighting a wall if already stuck during formation drift
-                    if (s.WanderUntil <= now)
-                    {
-                        s.WanderUntil = now + 0.35f;
-                        s.WanderDir = toSpot / spotDist;
-                        s.LastWanderPos = me;
-                        s.WanderStuckTimer = 0f;
-                    }
-                    else
-                    {
-                        var trDrift = new AITileReader(em);
-                        int2 nextTile = new int2((int)math.floor(me.x + (toSpot.x / spotDist) * 0.7f), (int)math.floor(me.y + (toSpot.y / spotDist) * 0.7f));
-                        if (!trDrift.Ok || trDrift.Walkable(nextTile))
-                        {
-                            ci.movementDirection = (toSpot / spotDist) * 0.50f;
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Subtle, calm idle wander so companions hold formation without fidgeting constantly
+        // 2. Calm Local Anchor Wander (no rigid formation magnetism)
         if (!s.HasHomeAnchor)
         {
             s.HasHomeAnchor = true;
             s.HomeAnchor = me;
-            s.NextWanderAt = now + 8f + myIdx * 2f;
+            s.NextWanderAt = now + 12f + myIdx * 2f;
         }
-        else if (s.Mode == CompanionMode.CombatAssist && hasHost)
+        else if (s.Mode == CompanionMode.CombatAssist && math.distance(me, s.HomeAnchor) > 1.8f)
         {
-            s.HomeAnchor = hostPos + FormationOffsets[myIdx % FormationOffsets.Length];
+            s.HomeAnchor = me;
         }
         else if (s.Mode == CompanionMode.BaseSteward)
         {
@@ -1238,9 +1299,8 @@ public static class AICombatCommander
                 s.WanderStuckTimer += UnityEngine.Time.deltaTime;
                 if (s.WanderStuckTimer > 0.25f)
                 {
-                    // Hit a wall/obstacle: cancel this drift immediately
                     s.WanderUntil = 0f;
-                    s.NextWanderAt = now + 10f + (myIdx * 1.5f);
+                    s.NextWanderAt = now + 12f + (myIdx * 1.5f);
                     return;
                 }
             }
@@ -1249,13 +1309,20 @@ public static class AICombatCommander
                 s.LastWanderPos = me;
                 s.WanderStuckTimer = 0f;
             }
+            float2 nextPos = me + s.WanderDir * 0.55f;
+            if (!IsStepWalkable(tr, nextPos) || (hasHost && math.distance(nextPos, hostPos) > 2.45f))
+            {
+                s.WanderUntil = 0f;
+                s.NextWanderAt = now + 12f + (myIdx * 1.5f);
+                return;
+            }
             ci.movementDirection = s.WanderDir * 0.32f;
             return;
         }
 
         if (now >= s.NextWanderAt)
         {
-            // Keep next short stroll tight within ~0.9 tiles of the companion's anchor spot
+            // Keep next short stroll tight within ~0.9 tiles of the companion's local anchor
             float2 toAnchor = s.HomeAnchor - me;
             float2 dir;
             if (math.length(toAnchor) > 0.9f)
@@ -1267,12 +1334,15 @@ public static class AICombatCommander
                 float seed = (now * 3.17f) + myIdx * 2.39f;
                 dir = new float2(math.cos(seed), math.sin(seed));
             }
+            float2 nextPos = me + dir * 0.55f;
+            s.NextWanderAt = now + 12f + 8f * (0.5f + 0.5f * math.cos(now * 0.7f + myIdx));
+            if (!IsStepWalkable(tr, nextPos) || (hasHost && math.distance(nextPos, hostPos) > 2.45f))
+                return;
             s.WanderDir = dir;
             s.LastWanderPos = me;
             s.WanderStuckTimer = 0f;
             float dur = 0.20f + 0.15f * (0.5f + 0.5f * math.sin(now + myIdx * 1.7f));
             s.WanderUntil = now + dur;
-            s.NextWanderAt = now + 8f + 8f * (0.5f + 0.5f * math.cos(now * 0.7f + myIdx));
             ci.movementDirection = s.WanderDir * 0.32f;
         }
     }
@@ -1284,10 +1354,13 @@ public static class AICombatCommander
         if (ag == null) return false;
         var s = StateOf(ag);
         if (s.Mode == CompanionMode.BaseSteward && AIBaseSteward.IsBusyWithSkill(ag)) return true;
-        bool ownsMine = s.MiningAssist && s.MineAssistActive;
-        bool ownsForage = s.ForageAssist && s.ForageAssistActive;
-        bool ownsFish = s.FishingAssist && s.FishAssistActive;
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        bool inGrace = now < s.AssistGraceUntil;
+        bool ownsMine = s.MiningAssist && (s.MineAssistActive || inGrace);
+        bool ownsForage = s.ForageAssist && (s.ForageAssistActive || inGrace);
+        bool ownsFish = s.FishingAssist && (s.FishAssistActive || inGrace);
         if (!ownsMine && !ownsForage && !ownsFish) return false;
+        if (inGrace) return true;
         using (AIAgent.Enter(ag))
         {
             var cur = AIBody.PeekCurrent();
@@ -1349,28 +1422,34 @@ public static class AICombatCommander
             s.HostMoveSpeedForMine = 0f;
         }
 
+        if (IsHoldingMiningTool(em, host))
+            s.LastHostHeldPickAt = now;
+
         if (!s.MineAssistActive && now < s.NextMineCheckAt) return false;
 
-        if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
+        if (HasNearbyEnemy(server, em, player, mePos, hostPos, 10f))
         {
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
                 AIBody.Stop(server, player, now, "mining assist paused: enemy nearby", hard: true);
             s.MineAssistActive = false;
+            s.AssistGraceUntil = 0f;
             s.NextMineCheckAt = now + 0.8f;
             return false;
         }
 
-        if (hostDist > 8.5f)
+        float mineLeash = s.MineAssistActive ? 14.0f : 7.5f;
+        if (hostDist > mineLeash)
         {
             if (s.MineAssistActive && AIBody.PeekCurrent() is MineSkill)
                 AIBody.Stop(server, player, now, "mining assist paused: host moved away (leash)", hard: true);
             s.MineAssistActive = false;
+            s.AssistGraceUntil = 0f;
             s.NextMineCheckAt = now + 0.8f;
             return false;
         }
 
         if (now < s.NextMineCheckAt) return s.MineAssistActive;
-        s.NextMineCheckAt = now + 0.8f;
+        s.NextMineCheckAt = now + 0.55f;
 
         int plannedDmg = AITunnel.PlannedDamage(server, player, out _, out string dmgNote);
         bool unknownBonus = !string.IsNullOrEmpty(dmgNote) && dmgNote.Contains("보너스 모름");
@@ -1379,6 +1458,7 @@ public static class AICombatCommander
         var curSkill = AIBody.PeekCurrent();
         if (s.ForageAssistActive && curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
             return false;
+        bool wasMining = s.MineAssistActive;
         if (s.MineAssistActive)
         {
             if (curSkill is MineSkill && curSkill.Status == SkillStatus.Running)
@@ -1386,9 +1466,11 @@ public static class AICombatCommander
             if (IsNaturalMineableWall(server, new AITileReader(server), s.MineAssistTarget, placedWall, out _, out _))
                 s.FailedMineCooldowns[s.MineAssistTarget] = now + 15f;
             s.MineAssistActive = false;
+            s.AssistGraceUntil = now + 0.55f;
+            s.NextMineCheckAt = now + 0.18f;
         }
 
-        if (hostDist > 6.0f) return false;
+        if (hostDist > (wasMining ? 14.0f : 7.5f)) return false;
         if (!TunnelSkill.HasAnyMiningTool(server, player))
             return false;
 
@@ -1400,9 +1482,11 @@ public static class AICombatCommander
             for (int i = 0; i < expired.Count; i++) s.FailedMineCooldowns.Remove(expired[i]);
         }
 
-        if (!IsHoldingMiningTool(em, host))
+        bool pickGrace = (wasMining || now < s.AssistGraceUntil) && (now - s.LastHostHeldPickAt <= 2.5f);
+        if (!IsHoldingMiningTool(em, host) && !pickGrace)
         {
             s.MineAssistActive = false;
+            s.AssistGraceUntil = 0f;
             return false;
         }
 
@@ -1423,7 +1507,7 @@ public static class AICombatCommander
                 }
             }
         }
-        if (s.HostMoveSpeedForMine > 4.2f && !hostFacingWall)
+        if (s.HostMoveSpeedForMine > 4.2f && !hostFacingWall && !pickGrace)
             return false;
 
         var reservedTargets = new HashSet<int2>();
@@ -1475,11 +1559,12 @@ public static class AICombatCommander
 
         if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
             return false;
-        if (HasNearbyEnemy(em, player, mePos, hostPos, 11.5f))
+        if (HasNearbyEnemy(server, em, player, mePos, hostPos, 11.5f))
             return false;
 
         s.MineAssistActive = true;
         s.MineAssistTarget = bestTile;
+        s.AssistGraceUntil = now + 0.55f;
         AIBody.StartSkill(server, player, new MineSkill(bestTile, bestIsOre) { NoPickupWait = true }, now);
         var started = AIBody.PeekCurrent();
         if (started == null || started.Status == SkillStatus.Failed)
@@ -1509,9 +1594,31 @@ public static class AICombatCommander
         return false;
     }
 
-    private static bool HasNearbyEnemy(EntityManager em, Entity player, float2 mePos, float2 hostPos, float range)
+    private static bool IsLineWallBlocked(AITileReader tr, float2 a, float2 b)
+    {
+        if (!tr.Ok) return false;
+        float dist = math.distance(a, b);
+        int steps = (int)math.ceil(dist * 2f);
+        if (steps <= 1) return false;
+        for (int s = 1; s < steps; s++)
+        {
+            float t = s / (float)steps;
+            float2 pt = math.lerp(a, b, t);
+            int2 tile = new int2((int)math.round(pt.x), (int)math.round(pt.y));
+            try
+            {
+                tr.Read(tile, out var c);
+                if (c.HasWall) return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    private static bool HasNearbyEnemy(World server, EntityManager em, Entity player, float2 mePos, float2 hostPos, float range)
     {
         float r2 = range * range;
+        var tr = new AITileReader(server);
         using (var q = em.CreateEntityQuery(
             ComponentType.ReadOnly<EnemyCD>(),
             ComponentType.ReadOnly<HealthCD>(),
@@ -1526,6 +1633,8 @@ public static class AICombatCommander
                 if (math.distancesq(p, mePos) > r2 && math.distancesq(p, hostPos) > r2) continue;
                 if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
                 if (!AIEnemyFilter.IsHostileEnemy(em, e, player)) continue;
+                // Ignore enemies sealed behind solid walls so companions don't drop mining/forage for walled-off mobs
+                if (IsLineWallBlocked(tr, mePos, p) && IsLineWallBlocked(tr, hostPos, p)) continue;
                 return true;
             }
         }
@@ -1616,20 +1725,22 @@ public static class AICombatCommander
 
         if (!s.ForageAssistActive && now < s.NextForageCheckAt) return false;
 
-        if (HasNearbyEnemy(em, player, mePos, hostPos, 10f))
+        if (HasNearbyEnemy(server, em, player, mePos, hostPos, 10f))
         {
             if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
                 AIBody.Stop(server, player, now, "forage assist paused: enemy nearby", hard: true);
             s.ForageAssistActive = false;
+            s.AssistGraceUntil = 0f;
             s.NextForageCheckAt = now + 0.9f;
             return false;
         }
 
-        if (hostDist > 8.5f)
+        if (hostDist > (s.ForageAssistActive ? 13.0f : 8.5f))
         {
             if (s.ForageAssistActive && AIBody.PeekCurrent() is BreakSkill)
                 AIBody.Stop(server, player, now, "forage assist paused: host moved away (leash)", hard: true);
             s.ForageAssistActive = false;
+            s.AssistGraceUntil = 0f;
             s.NextForageCheckAt = now + 0.9f;
             return false;
         }
@@ -1648,6 +1759,7 @@ public static class AICombatCommander
             if (IsForageEntityAlive(em, s.ForageTargetEntity))
                 s.FailedForageCooldowns[s.ForageTargetEntity] = now + 15f;
             s.ForageAssistActive = false;
+            s.AssistGraceUntil = now + 0.45f;
         }
 
         if (hostDist > 6.0f || s.HostMoveSpeedForMine > 4.5f)
@@ -1740,12 +1852,13 @@ public static class AICombatCommander
             s.ForageAssistActive = false;
             return false;
         }
-        if (HasNearbyEnemy(em, player, mePos, hostPos, 11.5f))
+        if (HasNearbyEnemy(server, em, player, mePos, hostPos, 11.5f))
             return false;
 
         s.ForageAssistActive = true;
         s.ForageTargetEntity = bestEnt;
         s.ForageTargetTile = bestTile;
+        s.AssistGraceUntil = now + 0.45f;
         AIBody.StartSkill(server, player, new BreakSkill(bestEnt), now);
         var started = AIBody.PeekCurrent();
         if (started == null || started.Status == SkillStatus.Failed)
@@ -1914,8 +2027,8 @@ public static class AICombatCommander
         if (hostFishing || rodStance) s.HostLastFishingSeenAt = now;
         if (holdsRod || hostFishing) s.HostNonRodSince = 0f;
         else if (s.HostNonRodSince <= 0f) s.HostNonRodSince = now;
-        if (s.HostNonRodSince > 0f && now - s.HostNonRodSince > 1.0f) { diag = "host not holding rod"; return false; }
-        if (now - s.HostLastFishingSeenAt > 1.5f)
+        if (s.HostNonRodSince > 0f && now - s.HostNonRodSince > 2.5f) { diag = "host not holding rod"; return false; }
+        if (now - s.HostLastFishingSeenAt > 2.5f)
         {
             if (!holdsRod) diag = "host not holding rod";
             else if (s.HostMoveSpeedForMine > 3.8f) diag = $"host moving fast ({s.HostMoveSpeedForMine:F1})";
@@ -1939,7 +2052,7 @@ public static class AICombatCommander
         float2 hostPos = em.GetComponentData<LocalTransform>(host).Position.xz;
         SampleHostSpeed(s, hostPos, now);
         if (HasFishingThreat(em, player, mePos, hostPos, s, out why)) return false;
-        if (math.distance(mePos, hostPos) > 9.5f) { why = "host moved away"; return false; }
+        if (math.distance(mePos, hostPos) > 13.0f) { why = "host moved away"; return false; }
         if (!EvaluateHostFishingStance(server, em, host, hostPos, now, s, out why)) return false;
         if (AIBody.BagEmptySlots(server, player) == 0)
         {
@@ -2069,11 +2182,11 @@ public static class AICombatCommander
 
                     float dMe = math.distance(mePos, (float2)p);
                     bool reachable = AITravel.KnownWalkable(p);
-                    if (!reachable && dMe <= 4.5f)
+                    if (!reachable && dMe <= 8.0f)
                     {
                         int2 meMid = new int2((int)math.round((meTile.x + p.x) * 0.5f), (int)math.round((meTile.y + p.y) * 0.5f));
                         tr.Read(meMid, out var mmc);
-                        if (!mmc.HasWall && !mmc.HasFence) reachable = true;
+                        if (!mmc.HasWall && !mmc.HasFence && !(mmc.HasWater && !mmc.HasBridge)) reachable = true;
                     }
                     if (!reachable) continue;
 
@@ -2128,9 +2241,9 @@ public static class AICombatCommander
         if (!s.FishAssistActive && !fishRunning)
         {
             if (now < s.NextFishCheckAt) return false;
-            s.NextFishCheckAt = now + 0.55f + myIdx * 0.06f;
             if (!IsHoldingFishingRod(em, host))
             {
+                s.NextFishCheckAt = now + 0.55f + myIdx * 0.06f;
                 LogFishDiag(s, meAgent, "host not holding rod (idle skip)");
                 return false;
             }
@@ -2140,23 +2253,29 @@ public static class AICombatCommander
         {
             if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: " + threatWhy, hard: true);
             s.FishAssistActive = false;
+            s.NextFishCheckAt = now + 0.55f;
             LogFishDiag(s, meAgent, threatWhy);
             return false;
         }
-        if (hostDist > 9.5f)
+        float fishLeash = (s.FishAssistActive || fishRunning) ? 13.0f : 9.5f;
+        if (hostDist > fishLeash)
         {
             if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: host moved away (leash)", hard: true);
             s.FishAssistActive = false;
-            LogFishDiag(s, meAgent, $"leash ({hostDist:F1} > 9.5)");
+            s.AssistGraceUntil = 0f;
+            s.NextFishCheckAt = now + 0.55f;
+            LogFishDiag(s, meAgent, $"leash ({hostDist:F1} > {fishLeash:F1})");
             return false;
         }
         if ((curSkill is CombatScriptSkill || curSkill is EatSkill) && curSkill.Status == SkillStatus.Running)
         {
+            s.NextFishCheckAt = now + 0.55f;
             LogFishDiag(s, meAgent, $"busy ({curSkill.Name})");
             return false;
         }
         if (s.ForageAssistActive && curSkill is BreakSkill && curSkill.Status == SkillStatus.Running)
         {
+            s.NextFishCheckAt = now + 0.55f;
             LogFishDiag(s, meAgent, "waiting for forage BreakSkill");
             return false;
         }
@@ -2165,6 +2284,7 @@ public static class AICombatCommander
         {
             if (fishRunning) AIBody.Stop(server, player, now, "fish assist paused: " + stanceWhy, hard: true);
             s.FishAssistActive = false;
+            s.NextFishCheckAt = now + 0.55f;
             LogFishDiag(s, meAgent, stanceWhy);
             return false;
         }
@@ -2179,6 +2299,7 @@ public static class AICombatCommander
             if (ended != null && ended.Status == SkillStatus.Failed) s.FailedFishSpots[ended.StandTile] = now + 20f;
             s.FishAssistActive = false;
             s.FishSkillRef = null;
+            s.AssistGraceUntil = now + 0.50f;
         }
 
         if (hostDist > 7.5f)

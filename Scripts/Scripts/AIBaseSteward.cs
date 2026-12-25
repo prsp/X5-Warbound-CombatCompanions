@@ -53,7 +53,8 @@ internal static class AIBaseSteward
         CookPut = 12,
         Sweeping = 13,
         FeedingCattle = 14,
-        Woodcutting = 15
+        Woodcutting = 15,
+        Resting = 16
     }
 
     private sealed class AgentStewardState
@@ -904,6 +905,7 @@ internal static class AIBaseSteward
             case StewardTaskKind.Sweeping: return LocOr("steward.task_sweep", "กำลังเก็บของตก", "Sweeping Loot");
             case StewardTaskKind.FeedingCattle: return LocOr("steward.task_ranch", "กำลังดูแลสัตว์", "Feeding Cattle");
             case StewardTaskKind.Woodcutting: return LocOr("steward.task_wood", "กำลังตัดกิ่งไม้", "Cutting Wood");
+            case StewardTaskKind.Resting: return LocOr("steward.task_rest", "พักผ่อนในห้องนอน", "Resting in Room");
             default: return AILoc.T("steward.task_guard");
         }
     }
@@ -1156,11 +1158,23 @@ internal static class AIBaseSteward
         int baseRadius = GetBaseRadius();
         float distToBase = math.distance(mePos, (float2)basePin);
 
-        // Check visible hostile near steward before starting chores
-        if (HasVisibleHostileNear(em, player, mePos3, 9.5f))
+        // 1B. Only yield to UNFENCED base intruders with an open 4-way walkable path (ignores passive/fenced ranch monsters outside walls/fences)
+        if (!AIBrain.CombatScriptRecoveryWait
+            && TryFindNearestUnfencedBaseIntruder(server, em, player, mePos3, basePin, baseRadius, now, out Entity intr, out float3 intrPos, out float intrDist))
         {
-            st.Task = StewardTaskKind.Fighting;
-            return;
+            bool hasWeapon = false;
+            try { hasWeapon = AICombatArms.Spare(server, player, -1) || AICombatArms.PickRangedQuiet(server, player, -1) >= 0; } catch { }
+            if (hasWeapon)
+            {
+                st.Task = StewardTaskKind.Fighting;
+                if (intrDist > 4.5f && intrDist <= 18f)
+                {
+                    int2 intrTile = AIBody.TileOf(intrPos);
+                    if (TryStartWalkNearTile(server, player, st, mePos3, intrTile, is2x2Station: false, now, StewardTaskKind.Fighting))
+                        return;
+                }
+                return;
+            }
         }
 
         // 2. Return to Base if outside Base Radius (+margin)
@@ -1210,7 +1224,7 @@ internal static class AIBaseSteward
         int plotsCount = 0;
         if (FarmEnabled)
         {
-            if (TryTickFarmSteward(server, agent, player, st, mePos3, basePin, baseRadius, otherTiles, now, ref shortages, out plotsCount))
+            if (TryTickFarmSteward(server, agent, player, st, mePos3, basePin, baseRadius, otherTiles, otherStations, now, ref shortages, out plotsCount))
             {
                 st.LastShortage = shortages;
                 st.LastPlotsCount = plotsCount;
@@ -1295,7 +1309,31 @@ internal static class AIBaseSteward
         st.LastPotsCount = potsCount;
         st.LastChestsCount = chestsCount;
 
-        // 10. Calmly return near Base Pin stand offset when all base chores are complete (clear of TheCore!)
+        // 10. Calmly rest inside assigned bedroom when idle (v1.8.0 hook), else return near Base Pin stand offset (clear of TheCore!)
+        if (WarboundAddonApi.TryGetStewardIdleTile(server, agent.Index, out int2 bedTile)
+            && math.distance((float2)bedTile, (float2)basePin) <= baseRadius + 3.5f)
+        {
+            var trRest = new AITileReader(server);
+            if (trRest.Ok)
+            {
+                var baseOccupied = GetBaseOccupiedTiles(server, basePin, baseRadius, now);
+                HashSet<int2> blocked = null;
+                BigObjectMemory big = null;
+                try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { }
+                try { big = AIObjects.BigSeen(player); } catch { }
+                if (TryPickBedroomStandTile(server, trRest, baseOccupied, blocked, big, otherTiles, st, bedTile, out int2 restTile))
+                {
+                    if (math.distance(mePos, (float2)restTile) <= 1.85f)
+                    {
+                        st.Task = StewardTaskKind.Resting;
+                        return;
+                    }
+                    if (TryStartWalkToward(server, player, st, mePos3, restTile, now, StewardTaskKind.Resting))
+                        return;
+                }
+            }
+        }
+
         float2 standHome = (float2)basePin + GetStandOffset(agent.Index);
         if (math.distance(mePos, standHome) > 4.5f)
         {
@@ -1304,6 +1342,56 @@ internal static class AIBaseSteward
                 return;
         }
         st.Task = StewardTaskKind.Guarding;
+    }
+
+    // Bounded 4-way BFS strictly inside the bedroom (never crosses walls or doors) to pick a walkable stand tile near bedTile.
+    private static bool TryPickBedroomStandTile(
+        World server,
+        AITileReader tr,
+        HashSet<int2> baseOccupied,
+        HashSet<int2> blocked,
+        BigObjectMemory big,
+        HashSet<int2> otherTiles,
+        AgentStewardState st,
+        int2 bedTile,
+        out int2 standTile)
+    {
+        standTile = default;
+        var visited = new HashSet<int2>(24);
+        var q = new Queue<int2>(24);
+        visited.Add(bedTile);
+        q.Enqueue(bedTile);
+        int2[] dirs = { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
+
+        while (q.Count > 0 && visited.Count <= 24)
+        {
+            int2 cur = q.Dequeue();
+            if (tr.Walkable(cur)
+                && !baseOccupied.Contains(cur)
+                && !IsCoreOrObjectBlocked(cur, blocked, big)
+                && (otherTiles == null || !otherTiles.Contains(cur))
+                && !st.FailedTileCooldowns.ContainsKey(cur))
+            {
+                standTile = cur;
+                return true;
+            }
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                if (visited.Count >= 24) break;
+                int2 next = cur + dirs[i];
+                if (visited.Contains(next)) continue;
+                try
+                {
+                    tr.Read(next, out var cell);
+                    if (cell.HasWall) continue;
+                    if (AIDoorFacts.FirstAt(server, next).HasValue) continue;
+                }
+                catch { continue; }
+                visited.Add(next);
+                q.Enqueue(next);
+            }
+        }
+        return false;
     }
 
     // ---- Smart Quick Stack Step ----
@@ -2314,6 +2402,97 @@ internal static class AIBaseSteward
         return true;
     }
 
+    private static bool TryHarvestBaseMushrooms(
+        World server,
+        EntityManager em,
+        Entity player,
+        AgentStewardState st,
+        AITileReader tr,
+        float3 mePos3,
+        int2 basePin,
+        int baseRadius,
+        HashSet<int2> otherTiles,
+        HashSet<Entity> otherStations,
+        float now)
+    {
+        if (!AIBody.CanHitObject(server, player, out _, out _)) return false;
+        if (AIBody.BagEmptySlots(server, player) <= 0 && !AIBody.BagHasRoomFor(server, player, ObjectID.Mushroom))
+            return false;
+
+        float2 pinF = (float2)basePin;
+        float2 mePos = mePos3.xz;
+        int r2 = baseRadius * baseRadius;
+
+        Entity bestEnt = Entity.Null;
+        int2 bestTile = default;
+        float bestDistSq = float.MaxValue;
+
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<ObjectDataCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.ReadOnly<HealthCD>(),
+            ComponentType.Exclude<PlayerGhost>(),
+            ComponentType.Exclude<EnemyCD>(),
+            ComponentType.Exclude<PickUpItemCD>(),
+            ComponentType.Exclude<TileCD>(),
+            ComponentType.Exclude<PlayerGraveCD>(),
+            ComponentType.Exclude<CanCraftObjectsBuffer>(),
+            ComponentType.Exclude<Disabled>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                Entity e = ents[i];
+                if (otherStations != null && otherStations.Contains(e)) continue;
+                if (st.FailedEntityCooldowns.ContainsKey(e)) continue;
+                if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+                if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+
+                var od = em.GetComponentData<ObjectDataCD>(e);
+                if (od.objectID != ObjectID.Mushroom || AIRareKinds.TellOnly(od.objectID)) continue;
+
+                float3 pos = em.GetComponentData<LocalTransform>(e).Position;
+                if (math.distancesq(pos.xz, pinF) > r2) continue;
+
+                int2 tile = AIBody.TileOf(pos);
+                if (otherTiles != null && otherTiles.Contains(tile)) continue;
+                if (st.FailedTileCooldowns.ContainsKey(tile)) continue;
+
+                tr.Read(tile, out var cell);
+                if (cell.HasWall || cell.HasFence || cell.HasWater) continue;
+
+                if (AIEdge.ReachOf(server, player, tile, ObjectID.None).kind != ReachKind.Open) continue;
+
+                float d2 = math.distancesq(pos.xz, mePos);
+                if (d2 < bestDistSq)
+                {
+                    bestDistSq = d2;
+                    bestEnt = e;
+                    bestTile = tile;
+                }
+            }
+        }
+
+        if (bestEnt == Entity.Null) return false;
+
+        if (!AIVision.CanSee(mePos3, bestTile))
+        {
+            st.ReservedStation = bestEnt;
+            if (TryStartWalkNearTile(server, player, st, mePos3, bestTile, is2x2Station: false, now, StewardTaskKind.Harvesting))
+                return true;
+            st.ReservedStation = Entity.Null;
+            return false;
+        }
+
+        var breakSkill = new BreakSkill(bestEnt);
+        if (StartStewardSkill(server, player, st, breakSkill, StewardTaskKind.Harvesting, new List<int2>(1) { bestTile }, bestEnt, now))
+        {
+            st.PendingQuickStack = true;
+            return true;
+        }
+        return false;
+    }
+
     // ---- Farm Steward (Harvest / Water / Fill / Plant — ZERO "hoe" new-plot digging!) ----
     private static bool TryTickFarmSteward(
         World server,
@@ -2324,6 +2503,7 @@ internal static class AIBaseSteward
         int2 basePin,
         int baseRadius,
         HashSet<int2> otherTiles,
+        HashSet<Entity> otherStations,
         float now,
         ref ShortageFlags shortages,
         out int totalPlots)
@@ -2493,6 +2673,10 @@ internal static class AIBaseSteward
                 }
             }
         }
+
+        // A2. Auto-harvest natural ObjectID.Mushroom inside BaseRadius (gated by !IsCropCapPaused)
+        if (!IsCropCapPaused && TryHarvestBaseMushrooms(server, em, player, st, tr, mePos3, basePin, baseRadius, otherTiles, otherStations, now))
+            return true;
 
         // B. Plant seeds on empty tilled plots (or fetch seeds from a base chest)
         if (emptyPlotTiles.Count > 0)
@@ -3218,6 +3402,70 @@ internal static class AIBaseSteward
                 if (now >= kv.Value || !em.Exists(kv.Key)) expE.Add(kv.Key);
             for (int i = 0; i < expE.Count; i++) st.FailedEntityCooldowns.Remove(expE[i]);
         }
+    }
+
+    internal static bool IsUnfencedBaseIntruder(World server, Entity player, Entity foe, ObjectID id, float3 foePos, out EnemyReach reach)
+    {
+        reach = default;
+        if (!AICombatCommander.IsBaseSteward()) return false;
+        if (server == null || !server.IsCreated || player == Entity.Null || foe == Entity.Null) return false;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.Exists(foe)) return false;
+        if (AICombatSense.IsBossEntity(em, foe, id)) return false;
+        if (!AIEnemyFilter.IsHostileEnemy(em, foe, player)) return false;
+
+        int2 basePin = GetBasePin(server);
+        int baseRadius = GetBaseRadius();
+        if (math.distancesq(foePos.xz, (float2)basePin) > baseRadius * baseRadius) return false;
+
+        reach = AIEdge.ReachOf(server, player, AIEdge.EnemyTile(server, foePos), id, foe);
+        return reach.kind == ReachKind.Open && reach.walks && reach.known;
+    }
+
+    private static bool TryFindNearestUnfencedBaseIntruder(
+        World server,
+        EntityManager em,
+        Entity player,
+        float3 mePos3,
+        int2 basePin,
+        int baseRadius,
+        float now,
+        out Entity bestFoe,
+        out float3 bestPos,
+        out float bestDist)
+    {
+        bestFoe = Entity.Null;
+        bestPos = float3.zero;
+        bestDist = float.MaxValue;
+        float2 pinF = (float2)basePin;
+        float r2 = baseRadius * baseRadius;
+        float2 mePos = mePos3.xz;
+
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<EnemyCD>(),
+            ComponentType.ReadOnly<HealthCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.ReadOnly<ObjectDataCD>(),
+            ComponentType.Exclude<Disabled>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                Entity e = ents[i];
+                if (AIApproachRules.IsStuckPassed(e, now)) continue;
+                if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+                float3 pos = em.GetComponentData<LocalTransform>(e).Position;
+                if (math.distancesq(pos.xz, pinF) > r2) continue;
+                float d = math.distance(pos.xz, mePos);
+                if (d > 14f || d >= bestDist) continue;
+                var id = em.GetComponentData<ObjectDataCD>(e).objectID;
+                if (!IsUnfencedBaseIntruder(server, player, e, id, pos, out _)) continue;
+                bestFoe = e;
+                bestPos = pos;
+                bestDist = d;
+            }
+        }
+        return bestFoe != Entity.Null;
     }
 
     private static bool HasVisibleHostileNear(EntityManager em, Entity player, float3 mePos3, float range)

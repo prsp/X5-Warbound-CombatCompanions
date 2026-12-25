@@ -691,7 +691,7 @@ public static partial class AIBrain
         {
             foreach (var bf in sense.Foes)
             {
-                if (!AICombatBoss.IsSupported((int)bf.Id)) continue;
+                if (!AICombatBoss.IsSupported((int)bf.Id) && !(bf.Kind != null && bf.Kind.Boss) && !AICombatSense.IsBossEntity(server.EntityManager, bf.E, bf.Id)) continue;
                 float bfDist = AICombatBossRead.EffectiveBossDist(server.EntityManager, bf.E, bf.Id, sense.Me, bf.Pos, bf.Dist);
                 if (bfDist > AICombatBoss.BossSenseRange) continue;
                 if (!AICombatBossRead.IsBossAllowed(server, bf.E, bf.Id, bf.Pos)) continue;
@@ -1045,9 +1045,13 @@ public static partial class AIBrain
         foreach (var f in sense.Foes)
         {
             if (AIApproachRules.IsStuckPassed(f.E, now)) continue;
-            if (f.TargetsMe && f.Dist <= range) return true;
+            if ((f.TargetsMe || AIApproachRules.IsPreStrike(f.E)) && f.Dist <= range) return true;
             if (RangedOpenFoe(f, now)) return true;
-            if (f.Kind != null && f.Kind.Boss && AICombatBoss.TryGetSpec((int)f.Id, out var candSpec) && (f.Dist <= candSpec.SenseRange || candSpec.HasMultiSegments)) return true;
+            if (f.Kind != null && f.Kind.Boss)
+            {
+                var candSpec = AICombatBoss.TryGetSpec((int)f.Id, out var sp0) ? sp0 : AICombatBoss.MakeFallbackSpec((int)f.Id, f.Name);
+                if (f.Dist <= candSpec.SenseRange || candSpec.HasMultiSegments) return true;
+            }
         }
         return false;
     }
@@ -1060,14 +1064,18 @@ public static partial class AIBrain
         {
             // live-2d1a-2 결함 A: the hold of the held brute comes BEFORE the "nothing between" skip — at a 1-tile corridor's mouth the
             // straight line grazes the corridor's wall (narrow1: AI (-13.4,88), brute (-13.9,91.9) → blocked) and the fight closed
-            if (f.E == run.Held && run.St != null && run.St.InCharge && run.St.BossAllowed && AICombatBoss.TryGetSpec((int)f.Id, out var heldSpec) && (f.Dist <= heldSpec.SenseRange || heldSpec.HasMultiSegments)) return true;
+            if (f.E == run.Held && run.St != null && run.St.InCharge && run.St.BossAllowed && f.Kind != null && f.Kind.Boss)
+            {
+                var heldSpec = AICombatBoss.TryGetSpec((int)f.Id, out var sp1) ? sp1 : AICombatBoss.MakeFallbackSpec((int)f.Id, f.Name);
+                if (f.Dist <= heldSpec.SenseRange || heldSpec.HasMultiSegments) return true;
+            }
             if (f.E == run.Held && run.St != null && run.St.InCharge && CombatScriptSkill.CommitKind(f))
             {
                 var cv0 = CombatScriptSkill.CommitView(f, player, out _);
                 if (AICombatCommit.KeepsHeld(true, true, f.Dist, P.LightTiles, now - Math.Max(f.TargetsMeAt, f.HitMeAt), cv0 != null && cv0.targetsOther, CombatScriptSkill.CommitProfileOf(f))) return true;
             }
             if (f.Blocked) continue;
-            if (run.Threats.Contains(f.E) && (f.TargetsMe || now - f.HitMeAt <= P.LightHitSeconds) && f.Dist <= P.LightTiles) return true;
+            if (run.Threats.Contains(f.E) && (f.TargetsMe || AIApproachRules.IsPreStrike(f.E) || now - f.HitMeAt <= P.LightHitSeconds) && f.Dist <= P.LightTiles) return true;
             if (f.E == run.Held && f.Dist <= f.Zone + P.TargetHoldPad && (now - f.TargetsMeAt <= P.TargetHoldSeconds || now - f.HitMeAt <= P.TargetHoldSeconds)) return true;
         }
         return false;
@@ -1241,20 +1249,22 @@ public static partial class AIBrain
         var guardFoes = new List<(Entity e, ObjectID id, float3 pos, float dist)>();
         float range = Settings().combatRange;
         float2 vh = AIVision.HalfExtents();
-        float scanRange = math.max(math.max(range, math.length(vh)), CombatScriptParams.Default.RangedSenseTiles);
+        float scanRange = math.max(math.max(math.max(range, 11.5f), math.length(vh)), CombatScriptParams.Default.RangedSenseTiles);
         float3 mePos = AIBody.Pos(server, player);
         foreach (var enemy in EnemiesWithin(server, player, math.max(scanRange, AICombatBossRead.MaxBossScanRange)))
         {
             if (AIApproachRules.IsStuckPassed(enemy.e, now)) continue;
-            bool supportedBoss = AICombatBoss.TryGetSpec((int)enemy.id, out var bossSpec);
-            if (enemy.d > scanRange && !supportedBoss) continue;
+            bool hasSpec = AICombatBoss.TryGetSpec((int)enemy.id, out var bossSpec);
+            bool isAnyBoss = hasSpec || AICombatSense.IsBossEntity(em, enemy.e, enemy.id);
+            if (!hasSpec && isAnyBoss) bossSpec = AICombatBoss.MakeFallbackSpec((int)enemy.id, enemy.id.ToString());
+            if (enemy.d > scanRange && !isAnyBoss) continue;
             var epos = em.GetComponentData<LocalTransform>(enemy.e).Position;
-            if (supportedBoss && (enemy.d > scanRange || bossSpec.HasMultiSegments)
+            if (isAnyBoss && (enemy.d > scanRange || bossSpec.HasMultiSegments)
                 && !AICombatBossRead.IsBossInSenseRange(em, enemy.e, enemy.id, mePos, epos, enemy.d))
             {
                 continue;
             }
-            if (supportedBoss && AICombatBossRead.IsBossAllowed(server, enemy.e, enemy.id, epos))
+            if (isAnyBoss && AICombatBossRead.IsBossAllowed(server, enemy.e, enemy.id, epos))
             {
                 bool targetsMeBoss = false;
                 try { targetsMeBoss = AIEdge.TargetsMe(server, enemy.e, player); } catch { }
@@ -1296,12 +1306,26 @@ public static partial class AIBrain
                 if (!targetsMate) targetsMe = true;
             }
             bool pre = !targetsMe && AIApproachRules.IsPreStrike(enemy.e);
-            if (targetsMe || pre) { run.Mine.Add(AICombatSense.ThreatOf(em, enemy.e, enemy.id)); run.MineEntity = enemy.e; run.MineFoes.Add(enemy.e); } else run.Others++;
-            if (!targetsMe && !pre && enemy.d <= range)
+            bool proactiveBlocked = AIEdge.IsProactiveGuard(enemy.e);
+            if ((targetsMe || pre) && !proactiveBlocked)
+            {
+                run.Mine.Add(AICombatSense.ThreatOf(em, enemy.e, enemy.id));
+                run.MineEntity = enemy.e;
+                run.MineFoes.Add(enemy.e);
+            }
+            else
+            {
+                run.Others++;
+            }
+            if (proactiveBlocked && enemy.d <= 11.5f)
+            {
+                guardFoes.Add((enemy.e, enemy.id, epos, enemy.d));
+            }
+            else if (!targetsMe && !pre && enemy.d <= range)
             {
                 try { if (AIEdge.TargetsMate(server, enemy.e, player) != MateTarget.None) guardFoes.Add((enemy.e, enemy.id, epos, enemy.d)); } catch { }
             }
-            run.Names.Add($"{enemy.id} {enemy.d:F1}{(targetsMe ? " targetsMe" : pre ? " preStrike" : " notMe")}");
+            run.Names.Add($"{enemy.id} {enemy.d:F1}{(proactiveBlocked ? " proactive" : targetsMe ? " targetsMe" : pre ? " preStrike" : " notMe")}");
         }
         _inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, "script");
         AICombatSense.Cur.ObserveCost.Add((WarboundSafeIO.Stopwatch.GetTimestamp() - t0) * 1000.0 / WarboundSafeIO.Stopwatch.Frequency);
@@ -1348,8 +1372,23 @@ public static partial class AIBrain
             foreach (var g in guardFoes)
             {
                 var reachG = AIEdge.ReachOf(server, player, AIEdge.EnemyTile(server, g.pos), g.id, g.e);
-                if (!AICombatRules.EvaluateGuardHelp(server, player, g.e, g.id, g.pos, g.dist, reachG, now, run.RecoveryWait, out var eval)) continue;
-                CombatScriptAssignGuardTake(server, player, run, g.e, AICombatSense.ThreatOf(em, g.e, g.id), eval);
+                bool onMate = false;
+                try { onMate = AIEdge.TargetsMate(server, g.e, player) != MateTarget.None; } catch { }
+                CombatGuardEval eval;
+                bool isProactive = false;
+                if (onMate && AICombatRules.EvaluateGuardHelp(server, player, g.e, g.id, g.pos, g.dist, reachG, now, run.RecoveryWait, out eval))
+                {
+                    isProactive = false;
+                }
+                else if (AICombatRules.EvaluateProactiveEngage(server, player, g.e, g.id, g.pos, g.dist, reachG, now, run.RecoveryWait, out eval))
+                {
+                    isProactive = true;
+                }
+                else
+                {
+                    continue;
+                }
+                CombatScriptAssignGuardTake(server, player, run, g.e, AICombatSense.ThreatOf(em, g.e, g.id), eval, isProactive);
                 guardTook = true; guardEval = eval;
                 if (fromNoThreat)
                 {
@@ -1476,20 +1515,25 @@ public static partial class AIBrain
         }
     }
 
-    private static void CombatScriptAssignGuardTake(World server, Entity player, CombatScriptRun run, Entity foe, CombatThreatInfo threat, CombatGuardEval eval)
+    private static void CombatScriptAssignGuardTake(World server, Entity player, CombatScriptRun run, Entity foe, CombatThreatInfo threat, CombatGuardEval eval, bool isProactive = false)
     {
         run.Mine.Add(threat);
         run.MineEntity = foe;
         run.MineFoes.Add(foe);
         run.Held = foe; run.HeldHp = 0; run.St.HeldId = foe.Index;
-        run.St.GuardOnly = true; run.St.GuardTarget = EntityKey(foe);
+        run.St.GuardOnly = true; run.St.ProactiveEngage = isProactive; run.St.GuardTarget = EntityKey(foe);
         run.GuardPlan = eval.BreachPlan;
         run.St.MeleeSlot = -1; run.St.RangedSlot = -1; run.St.Ranged = false; run.St.RangedLast = false; run.St.RangedWhy = ""; run.St.RangedRecoil = 0f; run.St.RangedFirst = false; run.St.SwitchBacks = 0;
         if (eval.UseRanged)
         {
+            if (eval.ArmSlot >= 10)
+            {
+                int hot = AICombatArms.ToHotbar(server, player, eval.ArmSlot, -1, -1, out _);
+                if (hot >= 0) eval.ArmSlot = hot;
+            }
             run.St.RangedSlot = eval.ArmSlot;
             run.St.Ranged = true;
-            run.St.RangedWhy = "guard";
+            run.St.RangedWhy = isProactive ? "proactive-ranged" : "guard";
             var ra = AICombatArms.RangedAt(server, player, eval.ArmSlot);
             run.St.RangedRecoil = ra.Recoil;
             run.WeaponName = ra.Id ?? "";

@@ -53,6 +53,7 @@ public static partial class AIEdge
         public readonly System.Collections.Generic.Dictionary<Entity, (string why, float at)> threatWhy = new System.Collections.Generic.Dictionary<Entity, (string, float)>();
         // 전투-동료보호 review G3: the enemies last assessed a threat by the guard rule only (after the host / a mate, in view)
         public readonly System.Collections.Generic.HashSet<Entity> guardOnly = new System.Collections.Generic.HashSet<Entity>();
+        public readonly System.Collections.Generic.HashSet<Entity> proactiveGuard = new System.Collections.Generic.HashSet<Entity>();
         // 검수 F2 (HEAD decision): each edge tile as the AI saw it at its last look (out of view it is that)
         public readonly EdgeLastSeen edgeSeen = new EdgeLastSeen();
         public float breachLogAt = -1f; public string breachLog = "";

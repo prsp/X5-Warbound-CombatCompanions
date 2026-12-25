@@ -103,6 +103,7 @@ public static partial class AIMemSql
     // AIExperience.Rec, after ExpRecorder.Load: the member's feed for this world, or null (switch off, refused)
     public static AIMemFeed Attach(string world, string member, string sess, double play)
     {
+        if (AIPlanner.BridgeDisabled) return null;
         bool on = true;
         // review-chatinc-2 사소-3: the off file not readable — on (the default), said once in the log
         try { on = !AIFileFlags.Exists(Path.Combine(Root, OffFile)); }
@@ -156,9 +157,7 @@ public static partial class AIMemSql
         {
             _refusedSaid = true; _off = true;   // review 2026-11-15: no more batches made and dropped by the hooks this play
             AIPlayerSpikeMod.Log($"MEMSQL: the memory database is off for this play ({w.Refused ?? "the writer stopped"}); the hooks do nothing more ({w.StatusLine()})");
-            // 기억 SQLite B10 (B2 review S7): said in the chat as well, once — the queue past its cap and every other way the writer
-            // goes off for this play (the bridge cannot tell why: it sees the database stop and answers from the files, "멈춤")
-            AIPlayerSpikeMod.Reply($"[기억] 기억 DB 기록이 이번 판 동안 꺼짐({OffWhy(w.Refused, w.Dead)}) — 기억은 파일로 이어 감", ChatKind.Memsql);
+            // Standalone/silent: skip Korean [기억] chat message (already logged above).
         }
     }
 

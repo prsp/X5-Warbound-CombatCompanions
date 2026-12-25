@@ -47,6 +47,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
     private void ResetSubModes()
     {
+        AIAppearanceHelper.ResetPreviewRotation();
         _equipSlotIndex = -1;
         _selectedSkillId = -1;
         _renaming = false;
@@ -60,6 +61,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
         _editingStockQuota = false;
         _pinConfirmUntil = 0f;
         _coreResetConfirmUntil = 0f;
+        WarboundAddonApi.NotifyResetSubModes();
     }
     private float _equipNoticeUntil;
     private float _refreshAt;
@@ -389,9 +391,20 @@ internal sealed class AIInfoPanel : MonoBehaviour
             Label(new Rect(hBar.x + 6, hBar.y - 2, hBar.width - 10, 16), $"{shp}/{smax}", Color.white);
         }
         if (Button(new Rect(panel.xMax - 28, panel.y + 5, 22, 20), "X")) { _selected = -1; ResetSubModes(); return; }
-        if (Button(new Rect(panel.x + 8, panel.y + 29, 96, 22), AILoc.T("ui.tab_skills"), _tab == 0 && !_customizingLook)) { _tab = 0; ResetSubModes(); }
-        if (Button(new Rect(panel.x + 107, panel.y + 29, 96, 22), AILoc.T("ui.tab_equip"), _tab == 1 && !_customizingLook)) { _tab = 1; ResetSubModes(); _equipPage = 0; }
-        if (Button(new Rect(panel.x + 206, panel.y + 29, 96, 22), AILoc.T("ui.tab_bag"), _tab == 2 && !_customizingLook)) { _tab = 2; ResetSubModes(); _bagPage = 0; }
+        if (WarboundAddonApi.HasCompanionTab)
+        {
+            if (Button(new Rect(panel.x + 8, panel.y + 29, 72, 22), AILoc.T("ui.tab_skills"), _tab == 0 && !_customizingLook)) { _tab = 0; ResetSubModes(); }
+            if (Button(new Rect(panel.x + 82, panel.y + 29, 72, 22), AILoc.T("ui.tab_equip"), _tab == 1 && !_customizingLook)) { _tab = 1; ResetSubModes(); _equipPage = 0; }
+            if (Button(new Rect(panel.x + 156, panel.y + 29, 72, 22), AILoc.T("ui.tab_bag"), _tab == 2 && !_customizingLook)) { _tab = 2; ResetSubModes(); _bagPage = 0; }
+            if (Button(new Rect(panel.x + 230, panel.y + 29, 72, 22), WarboundAddonApi.GetCompanionTabLabel(), _tab == 3 && !_customizingLook)) { _tab = 3; ResetSubModes(); }
+        }
+        else
+        {
+            if (_tab == 3) _tab = 0;
+            if (Button(new Rect(panel.x + 8, panel.y + 29, 96, 22), AILoc.T("ui.tab_skills"), _tab == 0 && !_customizingLook)) { _tab = 0; ResetSubModes(); }
+            if (Button(new Rect(panel.x + 107, panel.y + 29, 96, 22), AILoc.T("ui.tab_equip"), _tab == 1 && !_customizingLook)) { _tab = 1; ResetSubModes(); _equipPage = 0; }
+            if (Button(new Rect(panel.x + 206, panel.y + 29, 96, 22), AILoc.T("ui.tab_bag"), _tab == 2 && !_customizingLook)) { _tab = 2; ResetSubModes(); _bagPage = 0; }
+        }
 
         if (_renaming)
         {
@@ -456,6 +469,10 @@ internal sealed class AIInfoPanel : MonoBehaviour
         else if (_tab == 2 && joined)
         {
             DrawBagUI(panel, agent);
+        }
+        else if (_tab == 3 && WarboundAddonApi.HasCompanionTab)
+        {
+            WarboundAddonApi.DrawCompanionTab(panel, _server, _selected);
         }
         else
         {
@@ -720,14 +737,21 @@ internal sealed class AIInfoPanel : MonoBehaviour
 
         FillRect(new Rect(panel.x + 8, panel.y + 281, Width - 16, 1), new Color(.48f, .35f, .20f, .6f));
 
-        if (ButtonColored(new Rect(panel.x + 8, panel.y + 287, 144, 23), AILoc.T("ui.quick_stack_all"), MintColor))
+        if (ButtonColored(new Rect(panel.x + 8, panel.y + 287, 96, 23), AILoc.T("ui.quick_stack_all"), MintColor))
         {
             ShowNotice(AISmartQuickStack.QuickStackAll(_server));
             _refreshAt = 0;
         }
+        bool rOn = AISmartQuickStack.AutoRationEnabled;
+        if (Button(new Rect(panel.x + 107, panel.y + 287, 96, 23), AILoc.F("ui.ration_fmt", AILoc.T(rOn ? "ui.state_on" : "ui.state_off")), rOn))
+        {
+            AISmartQuickStack.SetAutoRationEnabled(!rOn);
+            ShowNotice(AILoc.T(!rOn ? "notice.ration_on" : "notice.ration_off"));
+            _refreshAt = 0;
+        }
         int partyPts = AISkillTalentHelper.GetPartyAvailablePoints(_server);
         string perkBtnLabel = partyPts > 0 ? AILoc.F("ui.auto_perk_all_fmt", partyPts) : AILoc.T("ui.auto_perk_all_zero");
-        if (ButtonColored(new Rect(panel.x + 158, panel.y + 287, 144, 23), perkBtnLabel, partyPts > 0 ? MintColor : Color.white))
+        if (ButtonColored(new Rect(panel.x + 206, panel.y + 287, 96, 23), perkBtnLabel, partyPts > 0 ? MintColor : Color.white))
         {
             string res = AISkillTalentHelper.AutoAllocateParty(_server, out int totalSpent);
             ShowNotice(totalSpent > 0 ? res : AILoc.T("notice.no_unspent_perks"));
@@ -1355,8 +1379,8 @@ internal sealed class AIInfoPanel : MonoBehaviour
         FillRect(new Rect(panel.x + 8f, vy - 2f, 294f, 60f), new Color(.19f, .13f, .07f, .92f));
         DrawBorder(new Rect(panel.x + 8f, vy - 2f, 294f, 60f), new Color(.48f, .35f, .20f, .85f), 1f);
         Rect prevBox = new Rect(panel.x + 10f, vy - 1f, 58f, 58f);
-        FillRect(prevBox, new Color(.11f, .20f, .18f, .95f));
-        DrawBorder(prevBox, new Color(.62f, .50f, .28f, .90f), 1.2f);
+        FillRect(prevBox, new Color(0.17f, 0.11f, 0.06f, 1f));
+        DrawInsetBevel(prevBox, 1.5f);
         AIAppearanceHelper.DrawCharacterPreview(new Rect(prevBox.x + 2f, prevBox.y + 2f, prevBox.width - 4f, prevBox.height - 4f), agent, allowHideArmor: true);
         if (Button(new Rect(prevBox.xMax - 15f, prevBox.y + 1f, 14f, 14f), "\u21BB")) AIAppearanceHelper.TogglePreviewRotate();
         if (Button(new Rect(prevBox.x + 1f, prevBox.y + 1f, 14f, 14f), AIAppearanceHelper.PreviewHideArmor ? "H" : "A", AIAppearanceHelper.PreviewHideArmor)) AIAppearanceHelper.TogglePreviewHideArmor();
@@ -1372,12 +1396,10 @@ internal sealed class AIInfoPanel : MonoBehaviour
                 var def = vanitySlots[i];
                 var vis = AIEquipHelper.ReadSlotVisual(_server, companion, def.TargetSlot);
                 bool hover = sr.Contains(Event.current.mousePosition);
-                FillRect(sr, hover ? new Color(.34f, .24f, .12f, .98f) : new Color(.16f, .11f, .06f, .96f));
-                DrawBorder(sr, vis.ItemId != ObjectID.None ? vis.RarityColor : new Color(.48f, .35f, .20f, .85f), hover ? 1.8f : 1.2f);
+                DrawInsetSlot(sr, hover, vis.ItemId != ObjectID.None, vis.ItemId != ObjectID.None ? vis.RarityColor : Color.clear, hover && drag.IsHolding);
                 string slotLabel = AILoc.SlotLabel(def.Label);
-                string shortLabel = AICompactFont.TextWidth(slotLabel) > sr.width - 4f ? AILoc.TruncateSafe(slotLabel, 5) : slotLabel;
-                if (vis.Icon != null) DrawSprite(new Rect(sr.x + 6f, sr.y + 6f, sr.width - 12f, sr.height - 12f), vis.Icon);
-                else Label(new Rect(sr.x + 3f, sr.y + 13f, sr.width - 6f, 18f), shortLabel, new Color(.7f, .62f, .5f));
+                if (vis.Icon != null) DrawSprite(new Rect(sr.x + 5f, sr.y + 5f, sr.width - 10f, sr.height - 10f), vis.Icon);
+                else DrawEmptySlotSilhouette(new Rect(sr.x + 6f, sr.y + 6f, sr.width - 12f, sr.height - 12f), def.Label);
                 if (hover) hoveredTip = vis.ItemId != ObjectID.None ? $"{slotLabel}: {LocalItemName(vis.ItemId, vis.Name)}" : slotLabel;
 
                 Event ev = Event.current;
@@ -1482,11 +1504,11 @@ internal sealed class AIInfoPanel : MonoBehaviour
         FillRect(portrait, new Color(.22f, .15f, .08f, .96f));
         DrawBorder(portrait, new Color(.48f, .35f, .20f, 1f), 1.5f);
         Rect previewRect = new Rect(portrait.x + 4f, portrait.y + 4f, portrait.width - 8f, portrait.height - 32f);
-        FillRect(previewRect, new Color(.11f, .20f, .18f, .95f));
-        DrawBorder(previewRect, new Color(.62f, .50f, .28f, .90f), 1f);
-        AIAppearanceHelper.DrawCharacterPreview(new Rect(previewRect.x + 2f, previewRect.y + 2f, previewRect.width - 4f, previewRect.height - 4f), agent);
-        if (Button(new Rect(previewRect.xMax - 15f, previewRect.y + 1f, 14f, 14f), "\u21BB")) AIAppearanceHelper.TogglePreviewRotate();
-        if (Button(new Rect(portrait.x + 4f, portrait.yMax - 24f, portrait.width - 8f, 20f), AILoc.T("ui.style")))
+        FillRect(previewRect, new Color(0.17f, 0.11f, 0.06f, 1f));
+        DrawInsetBevel(previewRect, 2f);
+        AIAppearanceHelper.DrawCharacterPreview(new Rect(previewRect.x + 1f, previewRect.y + 2f, previewRect.width - 2f, previewRect.height - 4f), agent);
+        if (Button(new Rect(previewRect.xMax - 15f, previewRect.y + 2f, 14f, 14f), "\u21BB")) AIAppearanceHelper.TogglePreviewRotate();
+        if (Button(new Rect(portrait.x + 4f, portrait.yMax - 23f, portrait.width - 8f, 19f), AILoc.T("ui.style")))
         {
             _customizingLook = true;
             _vanitySlotIndex = -1;
@@ -1521,20 +1543,19 @@ internal sealed class AIInfoPanel : MonoBehaviour
             string slotLabel = AILoc.SlotLabel(def.Label);
             string itemName = vis.ItemId != ObjectID.None ? LocalItemName(vis.ItemId, vis.Name) : "";
 
-            Color bg = hovered ? new Color(.48f, .34f, .19f, 1f) : new Color(.36f, .25f, .14f, 1f);
-            Color border = vis.ItemId != ObjectID.None ? vis.RarityColor : new Color(.56f, .40f, .22f, .9f);
-            if (hovered && drag.IsHolding)
+            Color border = vis.ItemId != ObjectID.None ? vis.RarityColor : Color.clear;
+            bool dragHighlight = hovered && drag.IsHolding;
+            if (dragHighlight)
             {
                 bool fits = AIEquipHelper.MatchesSlot(def, drag.ItemId, drag.Variation);
                 border = fits ? new Color(.35f, 1f, .70f, 1f) : new Color(1f, .32f, .32f, 1f);
             }
 
-            FillRect(rect, bg);
-            DrawBorder(rect, border, vis.ItemId != ObjectID.None || hovered ? 2f : 1f);
+            DrawInsetSlot(rect, hovered, vis.ItemId != ObjectID.None, border, dragHighlight);
 
             if (vis.Icon != null)
             {
-                DrawSprite(new Rect(rect.x + 6, rect.y + 4, rect.width - 12, rect.height - 14), vis.Icon);
+                DrawSprite(new Rect(rect.x + 6f, rect.y + 5f, rect.width - 12f, rect.height - 14f), vis.Icon);
             }
             else if (vis.ItemId != ObjectID.None)
             {
@@ -1544,8 +1565,7 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
             else
             {
-                float lw = AICompactFont.TextWidth(slotLabel);
-                Label(new Rect(rect.x + Mathf.Max(2, (rect.width - lw) / 2), rect.y + 20, rect.width - 4, 16), slotLabel, new Color(.65f, .50f, .34f, .85f));
+                DrawEmptySlotSilhouette(new Rect(rect.x + 10f, rect.y + 9f, rect.width - 20f, rect.height - 20f), def.Label);
             }
 
             if (vis.HasDurability)
@@ -1705,21 +1725,23 @@ internal sealed class AIInfoPanel : MonoBehaviour
             var ev = Event.current;
             if (hovered && ev != null)
             {
-                if (ev.type == EventType.MouseDown && ev.button == 0 && drag.IsHolding)
+                if (ev.type == EventType.MouseDown && (ev.button == 2 || (ev.button == 0 && ev.shift)))
                 {
-                    AIEquipHelper.TryDropToBagSlot(_server, companion, drag, s, out string msg);
-                    ShowNotice(msg);
-                    _refreshAt = 0;
+                    bool nowLocked = AISmartQuickStack.ToggleSlotLock(agent.Id, s);
+                    ShowNotice(nowLocked ? AILoc.F("notice.bag_locked_fmt", s) : AILoc.F("notice.bag_unlocked_fmt", s));
+                    ev.Use();
+                }
+                else if (ev.type == EventType.MouseDown && ev.button == 0)
+                {
+                    if (AIEquipHelper.TrySwapBagSlotWithHostCursor(_server, agent, companion, s, out string msg) && !string.IsNullOrEmpty(msg))
+                    {
+                        ShowNotice(msg);
+                        _refreshAt = 0;
+                    }
                     ev.Use();
                 }
                 else if (ev.type == EventType.MouseUp && ev.button == 0 && drag.IsHolding)
                 {
-                    ev.Use();
-                }
-                else if (!drag.IsHolding && ev.type == EventType.MouseDown && (ev.button == 2 || (ev.button == 0 && ev.shift)))
-                {
-                    bool nowLocked = AISmartQuickStack.ToggleSlotLock(agent.Id, s);
-                    ShowNotice(nowLocked ? AILoc.F("notice.bag_locked_fmt", s) : AILoc.F("notice.bag_unlocked_fmt", s));
                     ev.Use();
                 }
                 else if (ev.type == EventType.MouseDown && ev.button == 1 && vis.ItemId != ObjectID.None)
@@ -1742,8 +1764,13 @@ internal sealed class AIInfoPanel : MonoBehaviour
         }
         else
         {
-            string footer = !string.IsNullOrEmpty(hoveredHint) ? AILoc.TruncateSafe(hoveredHint, 30) : AILoc.T("hint.bag_footer");
-            Label(new Rect(panel.x + 8, panel.y + 317, 212, 14), footer, new Color(.84f, .78f, .64f));
+            string footer = !string.IsNullOrEmpty(hoveredHint) ? AILoc.TruncateSafe(hoveredHint, 22) : AILoc.T("hint.bag_footer");
+            Label(new Rect(panel.x + 8, panel.y + 317, 152, 14), footer, new Color(.84f, .78f, .64f));
+        }
+        if (Button(new Rect(panel.xMax - 142, panel.y + 314, 52, 20), AILoc.T("ui.sort")))
+        {
+            ShowNotice(AISmartQuickStack.SortCompanionBag(_server, agent, companion));
+            _refreshAt = 0;
         }
         if (ButtonColored(new Rect(panel.xMax - 86, panel.y + 314, 78, 20), AILoc.T("ui.quick_stack"), MintColor))
         {
@@ -1902,13 +1929,344 @@ internal sealed class AIInfoPanel : MonoBehaviour
         _equipNoticeUntil = Time.unscaledTime + 3f;
     }
 
+    // Core Keeper-style inset bevel slot (#6E4B2C fill, dark inner top/left #4A301C, warm highlight bottom/right #8B623F).
+    private static void DrawInsetBevel(Rect rect, float t)
+    {
+        Color dark = new Color(0.290f, 0.188f, 0.110f, 1f);   // #4A301C
+        Color light = new Color(0.545f, 0.384f, 0.247f, 1f);  // #8B623F
+        FillRect(new Rect(rect.x, rect.y, rect.width, t), dark);
+        FillRect(new Rect(rect.x, rect.y, t, rect.height), dark);
+        FillRect(new Rect(rect.x, rect.yMax - t, rect.width, t), light);
+        FillRect(new Rect(rect.xMax - t, rect.y, t, rect.height), light);
+    }
+
+    private static void DrawInsetSlot(Rect rect, bool hovered, bool hasItem, Color accentBorder, bool forceAccent)
+    {
+        Color fill = hovered ? new Color(0.50f, 0.35f, 0.21f, 1f) : new Color(0.431f, 0.294f, 0.173f, 1f); // #6E4B2C
+        FillRect(rect, fill);
+        DrawInsetBevel(rect, 2f);
+        if (forceAccent || (hasItem && accentBorder.a > 0.05f))
+            DrawBorder(rect, accentBorder, 2f);
+    }
+
+    // Read-only cache of empty-slot silhouette sprites from vanilla CharacterWindowUI InventorySlotUI + 16x16 pixel-art fallbacks.
+    private static readonly System.Collections.Generic.Dictionary<string, Texture2D> _fallbackSilhouettes = new System.Collections.Generic.Dictionary<string, Texture2D>(10);
+    private static readonly System.Collections.Generic.Dictionary<string, (Sprite sprite, Color color)> _vanillaSilhouettes = new System.Collections.Generic.Dictionary<string, (Sprite, Color)>(10);
+    private static bool _vanillaSilhouettesScanned;
+
+    private static void TryCacheVanillaSilhouettes()
+    {
+        if (_vanillaSilhouettesScanned) return;
+        var cw = Manager.ui != null ? Manager.ui.characterWindow : null;
+        if (cw == null) return;
+        try
+        {
+            var uiSlots = cw.GetComponentsInChildren<InventorySlotUI>(true);
+            for (int i = 0; i < uiSlots.Length; i++)
+            {
+                var u = uiSlots[i];
+                if (u == null) continue;
+                string key = null;
+                switch (u.slotType)
+                {
+                    case ItemSlotsUIType.HelmSlot: key = "Helm"; break;
+                    case ItemSlotsUIType.BreastSlot: key = "Chest"; break;
+                    case ItemSlotsUIType.PantsSlot: key = "Legs"; break;
+                    case ItemSlotsUIType.NecklaceSlot: key = "Neck"; break;
+                    case ItemSlotsUIType.RingSlot1:
+                    case ItemSlotsUIType.RingSlot2: key = "Ring"; break;
+                    case ItemSlotsUIType.OffhandSlot: key = "Offhand"; break;
+                    case ItemSlotsUIType.BagSlot: key = "Bag"; break;
+                    case ItemSlotsUIType.LanternSlot: key = "Lantern"; break;
+                }
+                if (key == null || _vanillaSilhouettes.ContainsKey(key)) continue;
+                // Strictly read backgroundIcon (fallback hintIcon), NEVER slot.icon (which can hold equipped items like SantaHelm).
+                SpriteRenderer src = u.backgroundIcon != null && u.backgroundIcon.sprite != null ? u.backgroundIcon
+                    : (u.hintIcon != null && u.hintIcon.sprite != null ? u.hintIcon : null);
+                if (src != null)
+                    _vanillaSilhouettes[key] = (src.sprite, src.color);
+            }
+            if (_vanillaSilhouettes.Count >= 6)
+                _vanillaSilhouettesScanned = true;
+        }
+        catch { }
+    }
+
+    private static string NormalizeSilhouetteKey(string label)
+    {
+        if (string.IsNullOrEmpty(label)) return "Hand";
+        string l = label.ToLowerInvariant();
+        if (l.Contains("helm") || l.Contains("head") || l.Contains("hat")) return "Helm";
+        if (l.Contains("neck")) return "Neck";
+        if (l.Contains("ring")) return "Ring";
+        if (l.Contains("chest") || l.Contains("breast") || l.Contains("body")) return "Chest";
+        if (l.Contains("leg") || l.Contains("pant")) return "Legs";
+        if (l.Contains("lantern")) return "Lantern";
+        if (l.Contains("offhand") || l.Contains("shield")) return "Offhand";
+        if (l.Contains("bag") || l.Contains("pouch")) return "Bag";
+        return "Hand";
+    }
+
+    private static Texture2D GetFallbackSilhouette(string key)
+    {
+        if (_fallbackSilhouettes.TryGetValue(key, out Texture2D tex) && tex != null) return tex;
+        string[] rows;
+        switch (key)
+        {
+            case "Helm":
+                rows = new[]
+                {
+                    "................",
+                    ".....######.....",
+                    "...##########...",
+                    "..############..",
+                    "..############..",
+                    ".##############.",
+                    ".###..####..###.",
+                    ".###..####..###.",
+                    ".##...####...##.",
+                    ".##...####...##.",
+                    "..##..####..##..",
+                    "..###.####.###..",
+                    "...##########...",
+                    "....##....##....",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Neck":
+                rows = new[]
+                {
+                    "................",
+                    "....##....##....",
+                    "...#........#...",
+                    "..#..........#..",
+                    "..#..........#..",
+                    "..#..........#..",
+                    "...#........#...",
+                    "....#......#....",
+                    ".....######.....",
+                    "......####......",
+                    ".....######.....",
+                    ".....##..##.....",
+                    "......####......",
+                    ".......##.......",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Ring":
+                rows = new[]
+                {
+                    "................",
+                    "................",
+                    "......####......",
+                    ".....######.....",
+                    "......####......",
+                    "....###..###....",
+                    "...##......##...",
+                    "..##........##..",
+                    "..##........##..",
+                    "..##........##..",
+                    "...##......##...",
+                    "....###..###....",
+                    ".....######.....",
+                    "................",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Chest":
+                rows = new[]
+                {
+                    "................",
+                    "...###....###...",
+                    "..#####..#####..",
+                    ".##############.",
+                    ".##############.",
+                    ".###.######.###.",
+                    ".##..######..##.",
+                    ".....######.....",
+                    ".....######.....",
+                    ".....######.....",
+                    ".....######.....",
+                    "....########....",
+                    "....###..###....",
+                    "....##....##....",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Legs":
+                rows = new[]
+                {
+                    "................",
+                    "....########....",
+                    "....########....",
+                    "....########....",
+                    "....########....",
+                    "....###..###....",
+                    "...####..####...",
+                    "...####..####...",
+                    "...###....###...",
+                    "...###....###...",
+                    "...###....###...",
+                    "...###....###...",
+                    "...###....###...",
+                    "...###....###...",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Lantern":
+                rows = new[]
+                {
+                    "................",
+                    "......####......",
+                    ".....#....#.....",
+                    ".....######.....",
+                    "....########....",
+                    "....##.##.##....",
+                    "....##.##.##....",
+                    "....##.##.##....",
+                    "....##.##.##....",
+                    "....##.##.##....",
+                    "....########....",
+                    "...##########...",
+                    "....########....",
+                    "................",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Offhand":
+                rows = new[]
+                {
+                    "................",
+                    ".......##.......",
+                    ".....####.##....",
+                    "....########....",
+                    "....########....",
+                    "...#########....",
+                    "..##########....",
+                    "..##########....",
+                    "...#########....",
+                    "....#######.....",
+                    ".....#####......",
+                    ".....#####......",
+                    ".....#####......",
+                    "................",
+                    "................",
+                    "................",
+                };
+                break;
+            case "Bag":
+                rows = new[]
+                {
+                    "................",
+                    "......####......",
+                    ".....#....#.....",
+                    "....########....",
+                    "...##########...",
+                    "..############..",
+                    "..###.####.###..",
+                    "..###.####.###..",
+                    "..############..",
+                    "..############..",
+                    "..############..",
+                    "...##########...",
+                    "....########....",
+                    "................",
+                    "................",
+                    "................",
+                };
+                break;
+            default: // Hand (crossed-sword/weapon icon)
+                rows = new[]
+                {
+                    "................",
+                    "..##........##..",
+                    "..###......###..",
+                    "...###....###...",
+                    "....###..###....",
+                    ".....######.....",
+                    "......####......",
+                    ".....######.....",
+                    "...####..####...",
+                    "..####....####..",
+                    "..###......###..",
+                    "...#........#...",
+                    ".###........###.",
+                    ".##..........##.",
+                    "................",
+                    "................",
+                };
+                break;
+        }
+        tex = new Texture2D(16, 16, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point,
+            wrapMode = TextureWrapMode.Clamp,
+            name = "CC_Sil_" + key
+        };
+        var pixels = new Color32[256];
+        Color32 ink = new Color32(255, 255, 255, 255);
+        Color32 clear = new Color32(0, 0, 0, 0);
+        for (int y = 0; y < 16; y++)
+        {
+            string row = rows[15 - y];
+            for (int x = 0; x < 16; x++)
+                pixels[y * 16 + x] = (x < row.Length && row[x] == '#') ? ink : clear;
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(false, false);
+        _fallbackSilhouettes[key] = tex;
+        return tex;
+    }
+
+    private static void DrawEmptySlotSilhouette(Rect rect, string label)
+    {
+        TryCacheVanillaSilhouettes();
+        string key = NormalizeSilhouetteKey(label);
+        Color old = GUI.color;
+        if (_vanillaSilhouettes.TryGetValue(key, out var entry) && entry.sprite != null && entry.sprite.texture != null)
+        {
+            // Keep vanilla sprite's own cached tint (do NOT darken an already-brown sprite to black).
+            GUI.color = entry.color.a > 0.05f ? entry.color : Color.white;
+            DrawSprite(rect, entry.sprite);
+        }
+        else
+        {
+            Texture2D fb = GetFallbackSilhouette(key);
+            if (fb != null)
+            {
+                GUI.color = new Color(0.24f, 0.15f, 0.09f, 0.90f); // warm dark-brown tint for white 16x16 fallback
+                float side = Mathf.Floor(Mathf.Min(rect.width, rect.height));
+                Rect r = new Rect(Mathf.Round(rect.x + (rect.width - side) * 0.5f), Mathf.Round(rect.y + (rect.height - side) * 0.5f), side, side);
+                GUI.DrawTexture(r, fb, ScaleMode.ScaleToFit, true);
+            }
+        }
+        GUI.color = old;
+    }
+
     private static void DrawSprite(Rect rect, Sprite sprite)
     {
         if (sprite == null || sprite.texture == null) return;
         Texture2D tex = sprite.texture;
         Rect tr = sprite.textureRect;
+        if (tr.width <= 0f || tr.height <= 0f) return;
+        // Crisp integer-preferred aspect-locked scaling (min target height >= 58% of slot for short swords/rods)
+        float fitScale = Mathf.Min(rect.width / tr.width, rect.height / tr.height);
+        int intScale = Mathf.Clamp(Mathf.FloorToInt(fitScale), 1, 4);
+        float scale = (tr.height * intScale >= rect.height * 0.58f && tr.width * intScale <= rect.width) ? intScale : fitScale;
+        float drawW = Mathf.Round(tr.width * scale);
+        float drawH = Mathf.Round(tr.height * scale);
+        Rect drawRect = new Rect(
+            Mathf.Round(rect.x + (rect.width - drawW) * 0.5f),
+            Mathf.Round(rect.y + (rect.height - drawH) * 0.5f),
+            drawW, drawH);
         Rect uv = new Rect(tr.x / tex.width, tr.y / tex.height, tr.width / tex.width, tr.height / tex.height);
-        GUI.DrawTextureWithTexCoords(rect, tex, uv, true);
+        GUI.DrawTextureWithTexCoords(drawRect, tex, uv, true);
     }
 
     private static void FillRect(Rect rect, Color color)
@@ -2184,13 +2542,33 @@ internal sealed class AIInfoPanel : MonoBehaviour
             }
             placedBubbles.Add(box);
 
-            Color border = roleColors[i % roleColors.Length];
+            Color border = WarboundAddonApi.GetBubbleColorOverride(i) ?? roleColors[i % roleColors.Length];
             border.a *= alpha;
             FillRect(box, new Color(.10f, .08f, .05f, .90f * alpha));
             DrawBorder(box, border, 1.4f);
             AICompactFont.DrawPreWrapped(new Rect(box.x + 8f, box.y + 5f, innerW + 4f, innerH + 4f), wrapped, new Color(1f, .97f, .88f, alpha));
         }
         GUI.color = oldCol;
+    }
+
+    internal static void AddonFillRect(Rect rect, Color color) => FillRect(rect, color);
+    internal static void AddonDrawBorder(Rect rect, Color color, float thickness) => DrawBorder(rect, color, thickness);
+    internal static void AddonDrawSprite(Rect rect, Sprite sprite, Color tint)
+    {
+        if (sprite == null || sprite.texture == null) return;
+        Color old = GUI.color;
+        GUI.color = tint;
+        DrawSprite(rect, sprite);
+        GUI.color = old;
+    }
+    internal static bool AddonDrawButton(Rect rect, string text, bool selected) =>
+        _instance != null && _instance.Button(rect, text, selected);
+    internal static bool AddonDrawButtonColored(Rect rect, string text, Color textColor) =>
+        _instance != null && _instance.ButtonColored(rect, text, textColor);
+    internal static void AddonShowNotice(string text)
+    {
+        if (_instance != null && !string.IsNullOrEmpty(text))
+            _instance.ShowNotice(text);
     }
 
     internal static void Shutdown()

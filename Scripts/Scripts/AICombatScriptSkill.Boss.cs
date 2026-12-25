@@ -30,6 +30,7 @@ public sealed partial class CombatScriptSkill
     private bool _bossHasEmergencyRecoveryCache = true;
     private bool _bossWantEatCache;
     private float _bossAllowCheckAt = -99f;
+    private float _bossClearFledAt = -99f;
 
     private Entity _bossPrioLineEntity = Entity.Null;
     private float _bossPrioLineAt = -99f;
@@ -86,12 +87,7 @@ public sealed partial class CombatScriptSkill
         AIBrain.CombatScriptSetBossAttempt(boss.Id, _bossArenaTile, boss.E);
 
         if (!AICombatBoss.TryGetSpec((int)boss.Id, out var spec))
-        {
-            _bossSawAlive = false;
-            _st.BossAllowed = false;
-            _st.BossAllowGraceUntil = -1f;
-            return Leave(server, player, sense, boss, "미지원 보스 — 물러남", now);
-        }
+            spec = AICombatBoss.MakeFallbackSpec((int)boss.Id, boss.Name);
 
         if (!_bossStarted)
         {
@@ -193,6 +189,25 @@ public sealed partial class CombatScriptSkill
         frame.ConsecutiveDowns = AICombatBossRead.GetAttemptDowns(boss.Id, _bossArenaTile, boss.E);
         frame.HasRanged = hasRanged;
         frame.HasMelee = hasMelee;
+        bool hostInArenaNow = false;
+        try
+        {
+            Entity hostEnt = AIBody.HostEntity(server);
+            if (hostEnt != Entity.Null && em.Exists(hostEnt) && em.HasComponent<LocalTransform>(hostEnt)
+                && (!em.HasComponent<HealthCD>(hostEnt) || em.GetComponentData<HealthCD>(hostEnt).health > 0))
+            {
+                float3 hp3 = em.GetComponentData<LocalTransform>(hostEnt).Position;
+                hostInArenaNow = math.distance(hp3.xz, new float2(frame.ArenaX, frame.ArenaY)) <= frame.Spec.ResetRadius + 8f;
+            }
+        }
+        catch { }
+        bool holdActive = hostInArenaNow || AICombatBossRead.IsPartyBossHoldActive(boss.E, now);
+        frame.PartyAssistLock = AICombatCommander.ModeOf(AIAgent.Cur) == AICombatCommander.CompanionMode.CombatAssist && holdActive;
+        if (holdActive && now - _bossClearFledAt >= 2.0f)
+        {
+            _bossClearFledAt = now;
+            try { AIWayLayer.Memory.ClearBossFledNear(boss.Pos.x, boss.Pos.z, 45f); } catch { }
+        }
         frame.ShootMax = spec.MinRangedShootMax > 0f
             ? math.max(_st.Fire.Max(P), spec.MinRangedShootMax)
             : _st.Fire.Max(P);
@@ -226,7 +241,7 @@ public sealed partial class CombatScriptSkill
             float curArenaDist = arenaBound ? math.distance(sense.Me.xz, new float2(frame.ArenaX, frame.ArenaY)) : 0f;
             bool invulnOrHeal = frame.PhaseInvulnerable || frame.WantEatNow || eat.Active;
             bool lineBlocked = frame.HasAimPoint ? !frame.AimLineOpen : boss.Blocked;
-            if (AICombatBoss.CheckStall(now, curArenaDist, frame.Spec.SafeRadius, bo.AllWaysBlocked, hpProgress, invulnOrHeal, lineBlocked, _st.BossBody, out string stallWhy))
+            if (AICombatBoss.CheckStall(now, curArenaDist, frame.Spec.SafeRadius, bo.AllWaysBlocked, hpProgress, invulnOrHeal, lineBlocked, _st.BossBody, out string stallWhy, holdActive ? 20f : AICombatBoss.StallNoProgressSeconds, frame.PartyAssistLock))
             {
                 AICombatBossRead.OnBossStallExit(em, boss.Id, boss.E, effBossDist, now);
                 _bossSawAlive = false;
@@ -268,7 +283,7 @@ public sealed partial class CombatScriptSkill
             bi.secondary = eat.Secondary;
             bi.primary = false;
         }
-        else if (bo.UseRanged && hasRanged)
+        else if ((bo.UseRanged || !bo.WantAttack) && hasRanged)
         {
             _st.Ranged = true;
             bi.slot = _st.RangedSlot;
@@ -321,24 +336,27 @@ public sealed partial class CombatScriptSkill
         return _bossPrioLineOpen;
     }
 
+    private static bool IsAnyBossFoe(AICombatSense.Foe f) =>
+        f != null && (AICombatBoss.IsSupported((int)f.Id) || (f.Kind != null && f.Kind.Boss));
+
     private AICombatSense.Foe ResolveBossFoe(World server, AICombatSense.Reads sense, AICombatSense.Foe target)
     {
         if (sense == null) return null;
         if (_bossEntity != Entity.Null)
         {
-            if (sense.By.TryGetValue(_bossEntity, out var cur) && cur.Hp > 0 && AICombatBoss.IsSupported((int)cur.Id))
+            if (sense.By.TryGetValue(_bossEntity, out var cur) && cur.Hp > 0 && IsAnyBossFoe(cur))
                 return cur;
             // Previous target vanished or died: return null so HandleBossGone evaluates it before switching.
             return null;
         }
         var held = AIBrain.CombatScriptHeld;
         if (held != Entity.Null && sense.By.TryGetValue(held, out var hf) && hf.Hp > 0
-            && AICombatBoss.IsSupported((int)hf.Id) && AICombatBossRead.IsBossAllowed(server, hf.E, hf.Id, hf.Pos))
+            && IsAnyBossFoe(hf) && AICombatBossRead.IsBossAllowed(server, hf.E, hf.Id, hf.Pos))
             return hf;
-        if (target != null && target.Hp > 0 && AICombatBoss.IsSupported((int)target.Id)
+        if (target != null && target.Hp > 0 && IsAnyBossFoe(target)
             && AICombatBossRead.IsBossAllowed(server, target.E, target.Id, target.Pos))
             return target;
-        return sense.Nearest(f => f.Hp > 0 && AICombatBoss.IsSupported((int)f.Id) && AICombatBossRead.IsBossAllowed(server, f.E, f.Id, f.Pos));
+        return sense.Nearest(f => f.Hp > 0 && IsAnyBossFoe(f) && AICombatBossRead.IsBossAllowed(server, f.E, f.Id, f.Pos));
     }
 
     // Reuses KeepWeapon (handling auto-replaced broken weapons) and KeepRanged for boss combat slots.

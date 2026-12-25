@@ -277,8 +277,49 @@ public partial class AIPlayerSpikeMod : IMod
         LogQ.Inline = on;
     }
 
+    private const string PrefDevLog = "CombatCompanions_DevLog";
+    private static bool _devLogLoaded;
+    private static bool _devLogEnabled;
+
+    internal static bool DevLogEnabled
+    {
+        get
+        {
+            if (!_devLogLoaded)
+            {
+                _devLogLoaded = true;
+                try { _devLogEnabled = PlayerPrefs.GetInt(PrefDevLog, 0) == 1; }
+                catch { _devLogEnabled = false; }
+            }
+            return _devLogEnabled;
+        }
+    }
+
+    internal static void SetDevLog(bool on)
+    {
+        _devLogLoaded = true;
+        _devLogEnabled = on;
+        try { PlayerPrefs.SetInt(PrefDevLog, on ? 1 : 0); PlayerPrefs.Save(); } catch { }
+        Emit(AILogQueue.KLog, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}DEVLOG {(on ? "ON" : "OFF")}");
+    }
+
+    private static bool IsEssentialLog(string msg)
+    {
+        if (string.IsNullOrEmpty(msg)) return false;
+        return msg.StartsWith("EarlyInit", StringComparison.Ordinal)
+            || msg.StartsWith("STEP ", StringComparison.Ordinal)
+            || msg.StartsWith("stage ", StringComparison.Ordinal)
+            || msg.StartsWith("local player is in a hosted world", StringComparison.Ordinal)
+            || msg.StartsWith("AI character:", StringComparison.Ordinal)
+            || msg.StartsWith("KEEP-INVENTORY:", StringComparison.Ordinal)
+            || msg.StartsWith("BASE-STEWARD: base", StringComparison.Ordinal)
+            || msg.StartsWith("PERF 30s:", StringComparison.Ordinal)
+            || msg.StartsWith("chat command from host:", StringComparison.Ordinal);
+    }
+
     public static void Log(string msg)
     {
+        if (!DevLogEnabled && !IsEssentialLog(msg)) return;
         // 3-지연.md: their time and count go to the frame profiler ("log" is now the main thread's part: making the line
         // and the post; the write itself is the writer thread's, in the LOGQ 30 s line)
         using (AIFrameProf.S("log")) Emit(AILogQueue.KLog, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}{msg}");
@@ -419,6 +460,7 @@ public partial class AIPlayerSpikeMod : IMod
         try { AIDecisionsApi.FlushUsage(); } catch (Exception e) { LogError("usage flush failed", e); }   // 7-실기2분석 A1: the last usage stays
         AIChatScreenLayer.Shutdown();
         AIInfoPanel.Shutdown();
+        WarboundAddonApi.RaiseShutdown();
         AIPerf.Shutdown();
         DisposeAll("mod shutdown");
         AIRecords.Stop("mod shutdown");   // 기록쓰기분리 condition 4: the records queued by the leaving (each DisposeThinWorld flushed too) are on disk
@@ -507,6 +549,7 @@ public partial class AIPlayerSpikeMod : IMod
             using (AIFrameProf.Top("replies.flush")) FlushReplies();
             try { AIPerf.Frame(server); } catch (Exception e) { LogError("perf sample failed", e); }
         }
+        WarboundAddonApi.RaiseHostedFrame(hosted, server);
     }
 
     // charsave 구현 3 (review G2): members leaving together (DisposeAll, the host out of the hosted game) post their leave

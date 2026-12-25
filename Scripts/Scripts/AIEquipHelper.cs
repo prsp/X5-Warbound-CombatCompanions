@@ -626,6 +626,100 @@ internal static class AIEquipHelper
         return ok;
     }
 
+    // Two-way native cursor pickup/swap for AI bag left-click (works whether cursor is empty OR holding an item).
+    internal static bool TrySwapBagSlotWithHostCursor(World server, AIAgent agent, Entity companion, int aiSlot, out string status)
+    {
+        status = "";
+        if (server == null || !server.IsCreated || companion == Entity.Null || aiSlot < 0)
+        {
+            status = "Cannot swap item right now.";
+            return false;
+        }
+        var em = server.EntityManager;
+        Entity host = AIBody.HostEntity(server);
+        if (host == Entity.Null || host == companion || !em.Exists(host) || !em.Exists(companion) || !em.HasBuffer<ContainedObjectsBuffer>(companion))
+        {
+            status = "Host unavailable.";
+            return false;
+        }
+
+        int bagEnd = GetBagEnd(server, companion);
+        if (aiSlot >= bagEnd)
+        {
+            status = "Invalid bag slot.";
+            return false;
+        }
+        var eqSkip = BuildEquippedSkipSet(em, companion);
+        if (eqSkip.Contains(aiSlot))
+        {
+            status = "Use Equipment tab for worn gear.";
+            return false;
+        }
+
+        // Resolve the host's server-side mouse cursor inventory entity & slot (zero Reflection)
+        Entity cursorEnt = Entity.Null;
+        int cursorSlot = -1;
+        if (em.HasBuffer<ContainedObjectsBuffer>(host))
+        {
+            var hBuf = em.GetBuffer<ContainedObjectsBuffer>(host, true);
+            if (em.HasComponent<CraftingCD>(host))
+            {
+                int outIdx = em.GetComponentData<CraftingCD>(host).outputSlotIndex;
+                if (outIdx >= 0 && outIdx < hBuf.Length) { cursorEnt = host; cursorSlot = outIdx; }
+            }
+            if (cursorEnt == Entity.Null && em.HasBuffer<InventoryBuffer>(host))
+            {
+                var invs = em.GetBuffer<InventoryBuffer>(host, true);
+                for (int i = 0; i < invs.Length; i++)
+                {
+                    var iv = invs[i];
+                    if (iv.size == 1 && iv.startIndex >= 0 && iv.startIndex < hBuf.Length)
+                    {
+                        cursorEnt = host;
+                        cursorSlot = iv.startIndex;
+                        break;
+                    }
+                }
+            }
+        }
+        if (cursorEnt == Entity.Null)
+        {
+            int hostNetId = em.HasComponent<Unity.NetCode.GhostOwner>(host) ? em.GetComponentData<Unity.NetCode.GhostOwner>(host).NetworkId : -1;
+            using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ContainedObjectsBuffer>(), ComponentType.Exclude<PlayerGhost>(), ComponentType.Exclude<EnemyCD>()))
+            using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+            {
+                for (int i = 0; i < ents.Length; i++)
+                {
+                    Entity e = ents[i];
+                    if (e == host || !em.Exists(e) || AIPlayerSpikeMod.IsAiPlayer(e)) continue;
+                    if (hostNetId >= 0 && em.HasComponent<Unity.NetCode.GhostOwner>(e) && em.GetComponentData<Unity.NetCode.GhostOwner>(e).NetworkId != hostNetId) continue;
+                    if (em.GetBuffer<ContainedObjectsBuffer>(e, true).Length == 1)
+                    {
+                        cursorEnt = e;
+                        cursorSlot = 0;
+                        break;
+                    }
+                }
+            }
+        }
+        if (cursorEnt == Entity.Null || cursorSlot < 0)
+        {
+            status = "Cursor slot not ready.";
+            return false;
+        }
+
+        // Skip no-op if both AI slot and cursor slot are empty
+        var aiBuf = em.GetBuffer<ContainedObjectsBuffer>(companion, true);
+        var curBuf = em.GetBuffer<ContainedObjectsBuffer>(cursorEnt, true);
+        if (aiBuf[aiSlot].objectData.objectID == ObjectID.None && curBuf[cursorSlot].objectData.objectID == ObjectID.None)
+            return false;
+
+        bool ok = AICraft.QueueInventoryChange(server, companion, Create.Swap(cursorEnt, companion, cursorSlot, aiSlot));
+        if (ok) AICombatCommander.InvalidateDurabilityLock(companion, aiSlot);
+        status = ok ? $"Swapped Bag #{aiSlot}" : "Swap queue failed.";
+        return ok;
+    }
+
     internal static bool ReturnBagSlotToHost(World server, Entity companion, int aiSlot, out string status)
     {
         status = "";

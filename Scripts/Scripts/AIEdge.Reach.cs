@@ -245,6 +245,7 @@ public static partial class AIEdge
         if (dist > range)
         {
             if (GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }
+            if (dist <= 11.5f && ProactiveBlockedThreat(server, player, e, id, pos, dist, r)) { comes = false; return true; }
             return null;
         }
         bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, Time.realtimeSinceStartup);   // recheck R1: not a lower max (hunger)
@@ -264,12 +265,66 @@ public static partial class AIEdge
         if (passing) return false;   // walked past: no threat (and no 'no known way' line)
         if (pre) t = true;
         if (!t && GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }   // mate-guard threat (entry or active guard maintenance)
+        if (!t && ProactiveBlockedThreat(server, player, e, id, pos, dist, r)) { comes = false; return true; }
         comes = t;
-        if (t) { S.guardOnly.Remove(e); var tw = S.threatWhy; if (tw.Count > 64) tw.Clear(); tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}", Time.realtimeSinceStartup); }   // N11
+        if (t) { S.guardOnly.Remove(e); S.proactiveGuard.Remove(e); var tw = S.threatWhy; if (tw.Count > 64) tw.Clear(); tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}", Time.realtimeSinceStartup); }   // N11
         if (pre) S.threatWhy[e] = ($"{id} {AIFmt.F(dist, 1)}칸: " + (AIApproachRules.IsLoopFight(e) ? $"같은 적 때문에 물러나기 {RetreatLoop.LoopMax}번 뒤라 싸움" : $"채집 중 {AIFmt.F(ApproachParams.Default.PreStrikeTiles, 0)}칸 안이라 먼저 침"), Time.realtimeSinceStartup);
         if (!t && r.comes && !_maybeLogged.Contains(e.Index)) { _maybeLogged.Add(e.Index); if (_maybeLogged.Count > 256) _maybeLogged.Clear(); AIPlayerSpikeMod.Log($"EDGE threat {id} {dist:F1}: no combat — {(mine ? "targets this AI but no known way and no hit across" : "has not noticed this AI (not targeting it, not the one hitting it)")}"); }
         return t;
     }
+    // Protects player slime/cattle pens inside base radius that are enclosed/adjacent to fences with no open walk path.
+    private static bool IsFencedFarmSubject(World server, int2 foeTile, EnemyReach reach)
+    {
+        if (reach.comes) return false;
+        bool inBase = AIFarmPlotBook.BaseAt(foeTile) >= 0;
+        if (!inBase)
+        {
+            int2 pin = AIBaseSteward.GetBasePin(server);
+            if (math.distance(new float2(foeTile.x, foeTile.y), new float2(pin.x, pin.y)) <= 24f) inBase = true;
+        }
+        if (!inBase) return false;
+        var tr = new AITileReader(server);
+        if (!tr.Ok) return false;
+        for (int dx = -2; dx <= 2; dx++)
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                try
+                {
+                    if (tr.Top(foeTile + new int2(dx, dy)).tileType == TileType.fence)
+                        return true;
+                }
+                catch { }
+            }
+        return false;
+    }
+
+    public static bool IsProactiveGuard(Entity e) => S.proactiveGuard.Contains(e);
+
+    // Cross-water/pit ranged engagement (<= 11.5 tiles) & proactive natural-wall pickaxe breach (<= 7.5 tiles, <= 3 walls).
+    private static bool ProactiveBlockedThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, EnemyReach reach)
+    {
+        if (dist > 11.5f) return false;
+        bool blockedOrFarDetour = !reach.comes || (reach.steps > 0 && reach.steps > dist * 2.2f) || (dist <= 7.5f && reach.steps > 16);
+        if (!blockedOrFarDetour) return false;
+        if (!AIVision.CanSee(AIBody.Pos(server, player), pos.xz)) return false;
+        float now = Time.realtimeSinceStartup;
+        if (AIWayLayer.Memory.InRespawnGrace(now)) return false;
+        if (IsFencedFarmSubject(server, EnemyTile(server, pos), reach)) return false;
+        if (!AIBrain.CombatScriptIsGuarding(e))
+        {
+            if (!AICombatRules.EvaluateProactiveEngage(server, player, e, id, pos, dist, reach, now, AIBrain.CombatScriptRecoveryWait, out var ev))
+                return false;
+            var tw = S.threatWhy; if (tw.Count > 64) tw.Clear();
+            tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {ev.Why}", now);
+        }
+        if (S.guardOnly.Count > 64) S.guardOnly.Clear();
+        S.guardOnly.Add(e);
+        if (S.proactiveGuard.Count > 64) S.proactiveGuard.Clear();
+        S.proactiveGuard.Add(e);
+        return true;
+    }
+
     // Checks whether an enemy targeting the host or an ally qualifies for mate-guard entry or maintenance.
     private static bool GuardThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, EnemyReach reach)
     {

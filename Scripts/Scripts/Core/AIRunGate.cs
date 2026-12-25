@@ -31,7 +31,7 @@ public static class AIRunGate
     // drop, a new order or plan still ask while it runs (the running-skill triggers). 10 s: one call per ~10 s instead of
     // one per ~1.5 s while nothing happens, and a moving host is never waited out (its move ends the watch). The near
     // distance is the follow option's: a host within FollowNearTiles gets no follow option.
-    public const float HostWatchSeconds = 10f, HostWatchMoveTiles = 1.5f, FollowNearTiles = 3f;
+    public const float HostWatchSeconds = 10f, HostWatchMoveTiles = 3.2f, FollowNearTiles = 4.6f;
     public static bool HostWatch(bool followGoal, bool hostSeen, float hostDist) => followGoal && hostSeen && hostDist <= FollowNearTiles;
     // why the watch ends now, or null: the host moved from its start (dx, dy) / is gone / the time is up
     public static string HostWatchEnd(bool hostThere, float dx, float dy, float elapsed)

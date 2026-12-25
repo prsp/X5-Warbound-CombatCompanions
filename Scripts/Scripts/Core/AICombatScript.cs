@@ -592,6 +592,7 @@ public sealed class CombatScriptState : StepScriptState
     public readonly HashSet<CombatEntityKey> TakeFoes = new HashSet<CombatEntityKey>();
     public bool NewFoeOneHitDown;
     public bool GuardOnly;
+    public bool ProactiveEngage;
     public CombatEntityKey GuardTarget = CombatEntityKey.Null;
     public int GuardBaseWallsDug;
     public int GuardBaseWallsReserved;
@@ -639,7 +640,7 @@ public sealed class CombatScriptState : StepScriptState
         Dodging = false; Jumps = 0; JumpHits = 0; JumpForced = 0; JumpKeepAways = 0; JumpRelocations = 0; RangeShots = 0; RangeHits = 0; RangeDodges = 0; RangeForced = 0;
         RangedSlot = -1; Ranged = false; RangedLast = false; RangedFirst = false; RangedKiteOnly = false; SwitchBacks = 0; HitsICanTakeNow = int.MaxValue; LastOneHit = 0; LineShutFor = 0f; MeleeWhy = ""; SwapAt = -99f; RangedWhy = ""; RangedRecoil = 0f; Shots = 0; ShotHits = 0; ShotStopped = 0; ShotLost = 0; ShotOther = 0; ShotUnread = 0; ShotsLineShut = 0; Wields = 0; Fire.Reset();
         ShiftSeenSince = -1f; ShiftAt = -1f; CategoryShifts = 0; DownShifts = 0;
-        EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false; GuardOnly = false; GuardTarget = CombatEntityKey.Null; GuardBaseWallsDug = 0; GuardBaseWallsReserved = 0; MinHoldLogAt = -99f;
+        EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false; GuardOnly = false; ProactiveEngage = false; GuardTarget = CombatEntityKey.Null; GuardBaseWallsDug = 0; GuardBaseWallsReserved = 0; MinHoldLogAt = -99f;
         NoThreatOnly = false; NoThreatPromoting = false; EmergencyCooldownUntil = -1f; EmergencyStopped = false; HadEmergencyStop = false; EmergencyStopWhy = ""; EmergencyReported = false; AttackSkillCleanSince = -1f;
         BossBlockedReported = false; BossFleeStartAt = -1f; BossFleeRetryFails = 0;
         BossAllowed = false; BossAllowGraceUntil = -1f; BossBody.Reset();
@@ -663,7 +664,7 @@ public sealed class CombatScriptState : StepScriptState
     {
         if (Released) return;
         SafetyHeld = true; HeldWhy = why ?? ""; HeldAt = now; HeldCategory = cat; InCharge = false; Waiting = false; HoldNoStrike = false; OkSince = -1f; CauseGone = false; SafetyHolds++;
-        GuardOnly = false; GuardTarget = CombatEntityKey.Null;
+        GuardOnly = false; ProactiveEngage = false; GuardTarget = CombatEntityKey.Null;
         Count("safetyheld");
     }
 
@@ -677,7 +678,7 @@ public sealed class CombatScriptState : StepScriptState
         if (Released) return;
         Released = true; ReleaseWhy = why ?? ""; ReleasedAt = now; InCharge = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false;
         ReleaseEmergency = emergency; FleeRetry = false; LeaveTaken = false;
-        GuardOnly = false; GuardTarget = CombatEntityKey.Null;
+        GuardOnly = false; ProactiveEngage = false; GuardTarget = CombatEntityKey.Null;
         Count("release");
     }
 
@@ -687,7 +688,7 @@ public sealed class CombatScriptState : StepScriptState
     {
         InCharge = false; Released = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false;
         FleeOrder = false; Fleeing = false; FleeUnwinnable = false; FleeFoeName = ""; FleeEarlyHealth = false; RespawnEvacuate = false; FleeRetry = false; LeaveTaken = false; RetreatToEnd = false; BossFlee = false; RangedKiteOnly = false;
-        GuardOnly = false; GuardTarget = CombatEntityKey.Null;
+        GuardOnly = false; ProactiveEngage = false; GuardTarget = CombatEntityKey.Null;
         EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false;
         NoThreatOnly = false; NoThreatPromoting = false; BossFleeStartAt = -1f; BossFleeRetryFails = 0;
         BossAllowed = false; BossAllowGraceUntil = -1f;

@@ -242,7 +242,7 @@ public sealed partial class CombatScriptSkill
         foreach (var f in sense.Foes)
         {
             if (f.Hp <= 0 || f.Dist > P.ManyDropTiles) continue;
-            bool on = f.TargetsMe || AICombatScript.HitTargetsMe(false, f.HitMeAt > -900f ? now - f.HitMeAt : -1f, P);
+            bool on = f.TargetsMe || AIApproachRules.IsPreStrike(f.E) || AICombatScript.HitTargetsMe(false, f.HitMeAt > -900f ? now - f.HitMeAt : -1f, P);
             bool lately = now - f.TargetsMeAt < P.HoldOffTargetSeconds;
             bool guardT = _st.GuardOnly && AIBrain.EntityKey(f.E) == _st.GuardTarget;
             if (!on && !lately && !guardT && !(f.Dist <= P.ManyThreatTiles && AIBrain.CombatScriptIsThreat(f.E))) continue;
@@ -441,7 +441,7 @@ public sealed partial class CombatScriptSkill
         bool blind = AICombatMany.BlindGuessAllowed(k, _mGuessBlind.Contains(tf.E), shot, jump, tf.Kind != null ? tf.Kind.OtherAttacks : "");
         var bin = new CombatBodyIn
         {
-            Now = now, MeX = sense.Me.x, MeY = sense.Me.z, HasTarget = true, FoeX = tf.Pos.x, FoeY = tf.Pos.z, Foe = foe, Zone = zone, TargetsMe = tf.TargetsMe,
+            Now = now, MeX = sense.Me.x, MeY = sense.Me.z, HasTarget = true, FoeX = tf.Pos.x, FoeY = tf.Pos.z, Foe = foe, Zone = zone, TargetsMe = tf.TargetsMe || AIApproachRules.IsPreStrike(tf.E),
             SwingLeft = swingLeft, SwingLen = _swingLen > 0f ? _swingLen : P.SwingSeconds, HandReady = handReady, Ground = GroundNow(server, player, sense, now), NoStrike = _st.HoldNoStrike || _st.FleeRetry,
             BlindGuess = blind,
         };

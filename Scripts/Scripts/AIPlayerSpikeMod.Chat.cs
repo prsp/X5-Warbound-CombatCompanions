@@ -59,7 +59,7 @@ public partial class AIPlayerSpikeMod
             if (!IsAiCommand(chatBody))
             {
                 try { TryHandleMention(chatBody, hostSpeaker); } catch (Exception e) { LogError("mention handling failed", e); }
-                try { if (InHostedGame(out World chatServer)) AIBanter.OnHostChat(chatServer, chatBody, hostSpeaker); } catch { }
+                try { if (InHostedGame(out World chatServer) && !WarboundAddonApi.TryInterceptHostChat(chatServer, chatBody, hostSpeaker)) AIBanter.OnHostChat(chatServer, chatBody, hostSpeaker); } catch { }
                 return false;
             }
             text = chatBody;
@@ -229,13 +229,15 @@ public partial class AIPlayerSpikeMod
         }
         // a held member can always be released (hold off), also after the switch file is gone (검수 F2)
         // Host assistant commands (mine/forage/food/fish/fishing/hud/recall/steward) are never test-only, with or without testcmds.on
-        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "chat" || arg == "banter" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks" || arg == "steward";
+        bool hostAssistCmd = arg == "mine" || arg == "forage" || arg == "food" || arg == "fish" || arg == "fishing" || arg == "hud" || arg == "chat" || arg == "banter" || arg == "devlog" || arg == "ration" || arg == "recall" || arg == "stack" || arg == "quickstack" || arg == "perk" || arg == "perks" || arg == "steward" || WarboundAddonApi.HasChatCommand(arg);
         if (!hostAssistCmd && AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn && !(arg == "hold" && AIAgent.Cur.Hold))
         {
             Log($"chat command '/ai {arg}' refused: test-only commands are off (switch file {AIBody.TestSwitchPath} not present)");
             Reply($"'/ai {arg}' is a test-only command and is disabled. Commands: /ai on|off|fight|stop|steward|recall|status");
             return;
         }
+        if (WarboundAddonApi.TryHandleChatCommand(arg, server, AIAgent.Cur.Index, parts))
+            return;
         switch (arg)
         {
             case "on":
@@ -323,6 +325,24 @@ public partial class AIPlayerSpikeMod
                 bool nextChat = cArg == "on" ? true : cArg == "off" ? false : !AIBanter.IsEnabled;
                 AIBanter.SetEnabled(nextChat);
                 Reply(nextChat ? AILoc.T("notice.chat_on") : AILoc.T("notice.chat_off"));
+                break;
+            }
+            case "devlog":
+            {
+                if (order > 0) break;
+                string dArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                bool nextDevLog = dArg == "on" ? true : dArg == "off" ? false : !DevLogEnabled;
+                SetDevLog(nextDevLog);
+                Reply($"Developer verbose log: {(nextDevLog ? "ON" : "OFF")}.");
+                break;
+            }
+            case "ration":
+            {
+                if (order > 0) break;
+                string rArg = parts.Length > 2 ? parts[2].ToLowerInvariant() : "";
+                bool nextRation = rArg == "on" ? true : rArg == "off" ? false : !AISmartQuickStack.AutoRationEnabled;
+                AISmartQuickStack.SetAutoRationEnabled(nextRation);
+                Reply(AILoc.T(nextRation ? "notice.ration_on" : "notice.ration_off"));
                 break;
             }
             case "forage":
